@@ -130,6 +130,7 @@ public class SettingsActivity extends Activity {
         section("Home Layout & Apps", "Choose which apps appear, arrange their order, and tune tile size.");
         toggle("Show app names", "Display each installed app label beneath its tile.", MainActivity.KEY_LABELS, true);
         addTileSize();
+        addIconShape();
         addAppManager();
 
         section("Full-screen Recommendations", "A cinematic movie or series backdrop rotates edge-to-edge behind the top controls and transparent app icons. The catalog is popularity ordered, not a verified live trend chart.");
@@ -140,6 +141,7 @@ public class SettingsActivity extends Activity {
         addChoice(contentModes, "CONTINUE", MainActivity.MODE_CONTINUE_WATCHING, MainActivity.KEY_CONTENT_MODE, MainActivity.MODE_RECOMMENDATIONS);
         addChoice(contentModes, "SCHEDULE", MainActivity.MODE_SCHEDULE, MainActivity.KEY_CONTENT_MODE, MainActivity.MODE_RECOMMENDATIONS);
         list.addView(contentModes, wideButtonParams());
+        addWatchPermission();
         addContentScheduleTimes();
         addCatalogRefreshInterval();
         toggle("Show recommendation slideshow", "Show or hide the full-screen movie and series backdrop.", MainActivity.KEY_HERO, true);
@@ -403,6 +405,67 @@ public class SettingsActivity extends Activity {
             choices.addView(b, cp);
         }
         list.addView(choices, wideButtonParams());
+    }
+
+    private void addIconShape() {
+        row("App icon shape", "Rounded square, circle, or square. The shape clips every dock icon on Home and in All Apps, and works with the white glass treatment or a custom PNG.", null);
+        LinearLayout shapes = new LinearLayout(this);
+        shapes.setOrientation(LinearLayout.HORIZONTAL);
+        String[] names = {"ROUNDED", "CIRCLE", "SQUARE"};
+        int current = prefs.getInt(MainActivity.KEY_ICON_SHAPE, 0);
+        for (int i = 0; i < names.length; i++) {
+            final int value = i;
+            Button b = button(names[i], current == i, () -> {
+                prefs.edit().putInt(MainActivity.KEY_ICON_SHAPE, value).apply();
+                for (int j = 0; j < shapes.getChildCount(); j++) {
+                    Button child = (Button) shapes.getChildAt(j);
+                    boolean selected = ((Integer) child.getTag()) == value;
+                    child.setActivated(selected);
+                    child.setTextColor(selected ? COLOR_AQUA : COLOR_TEXT);
+                    child.setBackground(round(selected ? Color.rgb(41, 91, 91) : COLOR_PANEL, selected ? COLOR_AQUA : Color.argb(75, 180, 205, 225)));
+                }
+            });
+            b.setTag(value);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
+            lp.rightMargin = dp(8);
+            shapes.addView(b, lp);
+        }
+        list.addView(shapes, wideButtonParams());
+    }
+
+    private void addWatchPermission() {
+        boolean granted = false;
+        try { granted = checkSelfPermission("android.permission.READ_TV_LISTINGS") == PackageManager.PERMISSION_GRANTED; }
+        catch (RuntimeException ignored) { }
+        row("Continue Watching permission", granted
+            ? "Granted. Luma can read resume items from TV apps that publish them to Android TV Watch Next. Apps that never publish resume data still cannot appear."
+            : "Android blocks all resume data until Luma holds the TV listings permission, which is why Continue Watching can sit empty. Allow it here once; the prompt is a normal Android permission dialog.", null);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        Button allow = button(granted ? "PERMISSION GRANTED" : "ALLOW TV LISTINGS", granted, () -> {
+            if (granted) return;
+            try { requestPermissions(new String[]{"android.permission.READ_TV_LISTINGS"}, 501); }
+            catch (RuntimeException e) {
+                Toast.makeText(this, "This TV cannot show the dialog. Allow TV listings for Luma in TV Settings.", Toast.LENGTH_LONG).show();
+            }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
+        lp.rightMargin = dp(8);
+        actions.addView(allow, lp);
+        Button appInfo = button("LUMA APP INFO", false, () -> {
+            try { startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); }
+            catch (RuntimeException ignored) { }
+        });
+        actions.addView(appInfo, new LinearLayout.LayoutParams(0, dp(48), 1));
+        list.addView(actions, wideButtonParams());
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request != 501) return;
+        boolean granted = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+        Toast.makeText(this, granted ? "Continue Watching can now read TV resume items." : "Permission denied. Android will not show the dialog again; use Luma app info > Permissions.", Toast.LENGTH_LONG).show();
+        recreate();
     }
 
     private void addContentScheduleTimes() {

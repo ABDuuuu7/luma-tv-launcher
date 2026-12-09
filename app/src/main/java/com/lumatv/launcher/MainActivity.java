@@ -96,6 +96,10 @@ public class MainActivity extends Activity {
     static final String KEY_CONTINUE_START_MINUTE = "schedule_continue_start";
     static final String KEY_POPULAR_REFRESH_HOURS = "popular_refresh_hours";
     private static final String KEY_HOME_BANNER_DISMISSED = "home_banner_dismissed";
+    static final String KEY_ICON_SHAPE = "icon_shape";
+    private static final String KEY_WATCH_PERMISSION_ASKED = "watch_permission_asked";
+    private static final String WATCH_PERMISSION = "android.permission.READ_TV_LISTINGS";
+    private static final int REQUEST_READ_TV_LISTINGS = 42;
     private static final String KEY_RETURN_FOCUS_PACKAGE = "return_focus_package";
     static final int MODE_RECOMMENDATIONS = 0;
     static final int MODE_CONTINUE_WATCHING = 1;
@@ -587,12 +591,52 @@ public class MainActivity extends Activity {
         scheduleNextSlide();
     }
 
+    private boolean hasWatchNextPermission() {
+        try {
+            return checkSelfPermission(WATCH_PERMISSION) == PackageManager.PERMISSION_GRANTED;
+        } catch (RuntimeException e) { return false; }
+    }
+
+    /** Android asks the user once; afterwards only Android's own settings can change it. */
+    private void requestWatchNextPermission() {
+        if (prefs != null) prefs.edit().putBoolean(KEY_WATCH_PERMISSION_ASKED, true).apply();
+        try {
+            requestPermissions(new String[]{WATCH_PERMISSION}, REQUEST_READ_TV_LISTINGS);
+        } catch (RuntimeException e) {
+            Toast.makeText(this, "This TV cannot show the permission dialog. Allow TV listings for Luma in TV Settings.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request != REQUEST_READ_TV_LISTINGS) return;
+        boolean granted = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+        watchQueryFailed = false;
+        watchQueryError = "";
+        if (granted) {
+            Toast.makeText(this, "Continue Watching can now read TV resume items.", Toast.LENGTH_SHORT).show();
+            loadContinueWatching();
+        } else {
+            if (activeContentMode() == MODE_CONTINUE_WATCHING) showCurrentSlide();
+            Toast.makeText(this, "Luma cannot read Continue Watching without the TV listings permission. Allow it in Settings > Apps > Luma TV > Permissions.", Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void loadContinueWatching() {
         if (isLoadingContinueWatching) return;
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             continueWatchingItems = new ArrayList<>();
             watchQueryFailed = true;
             if (activeContentMode() == MODE_CONTINUE_WATCHING) showCurrentSlide();
+            return;
+        }
+        if (!hasWatchNextPermission()) {
+            continueWatchingItems = new ArrayList<>();
+            watchQueryFailed = true;
+            watchQueryError = "permission";
+            isLoadingContinueWatching = false;
+            if (activeContentMode() == MODE_CONTINUE_WATCHING) showCurrentSlide();
+            if (!prefs.getBoolean(KEY_WATCH_PERMISSION_ASKED, false)) requestWatchNextPermission();
             return;
         }
         isLoadingContinueWatching = true;
@@ -631,7 +675,7 @@ public class MainActivity extends Activity {
                 } else queryFailed = true;
             } catch (SecurityException e) {
                 queryFailed = true;
-                watchQueryError = "TV provider denied access";
+                watchQueryError = "TV provider blocked Luma";
             } catch (RuntimeException e) {
                 queryFailed = true;
                 watchQueryError = e.getClass().getSimpleName();
@@ -746,8 +790,11 @@ public class MainActivity extends Activity {
             heroTitle.setText(isLoadingContinueWatching ? "Loading Continue Watching…"
                 : watchQueryFailed ? "Continue Watching unavailable" : "Nothing to continue yet");
             heroMeta.setText("ANDROID TV WATCH NEXT");
+            boolean needsPermission = "permission".equals(watchQueryError);
             heroDescription.setText(isLoadingContinueWatching
                 ? "Checking the resume items shared by your TV apps."
+                : needsPermission
+                ? "Luma needs the TV listings permission to read resume items. Press OK to allow it, then Continue Watching can load titles from apps that publish them."
                 : watchQueryFailed ? "The TV Watch Next provider could not be read" + (watchQueryError.isEmpty() ? "." : " (" + watchQueryError + ").") + " Try again later; only apps that publish resume items can appear."
                 : "A streaming app will appear here if it shares its resume items with Android TV.");
             heroImage.setImageDrawable(null);
@@ -793,7 +840,14 @@ public class MainActivity extends Activity {
 
     private void openCurrentFeatured() {
         if (activeContentMode() == MODE_CONTINUE_WATCHING) {
-            if (continueWatchingItems.isEmpty()) return;
+            if (continueWatchingItems.isEmpty()) {
+                if (!hasWatchNextPermission()) requestWatchNextPermission();
+                else {
+                    loadContinueWatching();
+                    Toast.makeText(this, "Checking TV apps for resume items.", Toast.LENGTH_SHORT).show();
+                }
+                return;
+            }
             WatchItem item = continueWatchingItems.get(Math.floorMod(currentSlideIndex, continueWatchingItems.size()));
             try {
                 if (!item.intentUri.isEmpty()) {
@@ -1068,14 +1122,26 @@ public class MainActivity extends Activity {
             if (packageName.equals(getPackageName()) || !info.activityInfo.exported || seen.contains(packageName)) continue;
             seen.add(packageName);
             String label = String.valueOf(info.loadLabel(pm));
-            Drawable icon;
-            try { icon = pm.getApplicationIcon(packageName); }
-            catch (PackageManager.NameNotFoundException e) { icon = getDrawable(android.R.drawable.sym_def_app_icon); }
-            entries.add(new AppEntry(packageName, label, icon));
+            entries.add(new AppEntry(packageName, label, loadAppIcon(pm, packageName)));
         }
         Collections.sort(entries, (a, b) -> a.label.compareToIgnoreCase(b.label));
         appEntriesCache = entries;
         return entries;
+    }
+
+    /** Asks for the icon at roughly the pixel size the dock draws it, so TV tiles stay crisp. */
+    private Drawable loadAppIcon(PackageManager pm, String packageName) {
+        try {
+            android.content.pm.ApplicationInfo info = pm.getApplicationInfo(packageName, 0);
+            if (info != null && info.icon != 0) {
+                android.content.res.Resources res = pm.getResourcesForApplication(info);
+                int density = Math.round(160f * 256f / 48f);
+                Drawable sharp = res.getDrawableForDensity(info.icon, density, getTheme());
+                if (sharp != null) return sharp;
+            }
+        } catch (Exception ignored) { }
+        try { return pm.getApplicationIcon(packageName); }
+        catch (Exception e) { return getDrawable(android.R.drawable.sym_def_app_icon); }
     }
 
     private void populateApps() {
@@ -1124,7 +1190,8 @@ public class MainActivity extends Activity {
             FrameLayout iconFrame = new FrameLayout(this);
             iconFrame.setFocusable(true);
             iconFrame.setClickable(true);
-            iconFrame.setBackground(round(Color.TRANSPARENT, dp(15), Color.TRANSPARENT, 0));
+            int iconShape = prefs.getInt(KEY_ICON_SHAPE, 0);
+            iconFrame.setBackground(iconBackground(iconShape, Color.TRANSPARENT, Color.TRANSPARENT, 0));
             iconFrame.setClipToOutline(true);
             ImageView icon = new ImageView(this);
             String customIconUri = prefs.getString(KEY_CUSTOM_ICON_PREFIX + packageName, "");
@@ -1149,8 +1216,8 @@ public class MainActivity extends Activity {
                 v.setElevation(focused ? dp(6) : dp(1));
                 glassOverlay.setVisibility(focused && glassStyle ? View.VISIBLE : View.GONE);
                 boolean outline = focused && !glassStyle;
-                v.setBackground(round(outline ? Color.argb(45, 45, 73, 99) : Color.TRANSPARENT,
-                    dp(15), outline ? COLOR_AQUA : Color.TRANSPARENT, dp(outline ? 3 : 0)));
+                v.setBackground(iconBackground(iconShape, outline ? Color.argb(45, 45, 73, 99) : Color.TRANSPARENT,
+                    outline ? COLOR_AQUA : Color.TRANSPARENT, dp(outline ? 3 : 0)));
             });
             iconFrame.setOnClickListener(v -> {
                 if (!reorderMode) launchApp(packageName);
@@ -1219,6 +1286,7 @@ public class MainActivity extends Activity {
         choices.add("Reorder app"); actions.add(1);
         choices.add("White glass icon · original logo"); actions.add(6);
         choices.add("App icon size · Small / Medium / Large"); actions.add(7);
+        choices.add("App icon shape · Rounded / Circle / Square"); actions.add(9);
         choices.add("Choose transparent PNG icon"); actions.add(2);
         String custom = prefs.getString(KEY_CUSTOM_ICON_PREFIX + packageName, "");
         int variant = prefs.getInt(KEY_ICON_VARIANT_PREFIX + packageName, 0);
@@ -1232,6 +1300,7 @@ public class MainActivity extends Activity {
             else if (action == 1) enterReorderMode(packageName);
             else if (action == 6) LauncherIconPack.showPicker(this, packageName, label, this::populateApps);
             else if (action == 7) LauncherIconPack.showSizePicker(this, this::populateApps);
+            else if (action == 9) LauncherIconPack.showShapePicker(this, this::populateApps);
             else if (action == 2) chooseCustomIcon(packageName);
             else if (action == 3) {
                 prefs.edit().remove(KEY_CUSTOM_ICON_PREFIX + packageName)
@@ -1591,6 +1660,12 @@ public class MainActivity extends Activity {
         t.setTextSize(size);
         if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         return t;
+    }
+
+    /** 0 rounded square, 1 circle, 2 plain square. The tile is clipped to this outline. */
+    private GradientDrawable iconBackground(int shape, int color, int strokeColor, int strokeWidth) {
+        int radius = shape == 1 ? dp(400) : shape == 2 ? 0 : dp(15);
+        return round(color, radius, strokeColor, strokeWidth);
     }
 
     private GradientDrawable round(int color, int radius, int strokeColor, int strokeWidth) {
