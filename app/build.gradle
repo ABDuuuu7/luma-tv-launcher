@@ -34,8 +34,8 @@ android {
         applicationId 'com.lumatv.launcher'
         minSdk 24
         targetSdk 33
-        versionCode 23
-        versionName '1.3.17'
+        versionCode 24
+        versionName '1.3.18'
         testInstrumentationRunner 'android.test.InstrumentationTestRunner'
     }
     compileOptions {

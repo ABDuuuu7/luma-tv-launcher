@@ -3,7 +3,9 @@ package com.lumatv.launcher;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.role.RoleManager;
+import android.content.BroadcastReceiver;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -93,6 +95,7 @@ public class MainActivity extends Activity {
     static final String KEY_RECOMMENDATION_START_MINUTE = "schedule_recommendation_start";
     static final String KEY_CONTINUE_START_MINUTE = "schedule_continue_start";
     static final String KEY_POPULAR_REFRESH_HOURS = "popular_refresh_hours";
+    private static final String KEY_HOME_BANNER_DISMISSED = "home_banner_dismissed";
     private static final String KEY_RETURN_FOCUS_PACKAGE = "return_focus_package";
     static final int MODE_RECOMMENDATIONS = 0;
     static final int MODE_CONTINUE_WATCHING = 1;
@@ -161,8 +164,56 @@ public class MainActivity extends Activity {
     private long lastContinueQuery;
     private int lastShownContentMode = -1;
     private int wallpaperLoadGeneration;
+    private List<AppEntry> appEntriesCache;
+    private boolean packageWatcherRegistered;
+    private TextView homeBanner;
     private String reorderingPackage;
     private List<String> reorderWorkingOrder;
+
+    /** Keeps the dock in sync when apps are installed, removed, or updated. */
+    private final BroadcastReceiver packageWatcher = new BroadcastReceiver() {
+        @Override public void onReceive(android.content.Context context, Intent intent) {
+            String changed = intent == null ? null : intent.getData() == null ? null : intent.getData().getSchemeSpecificPart();
+            if (changed != null && changed.equals(getPackageName())) return;
+            appEntriesCache = null;
+            if (appsContainer != null) populateApps();
+        }
+    };
+
+    @Override protected void onStart() {
+        super.onStart();
+        if (packageWatcherRegistered) return;
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_PACKAGE_ADDED);
+        filter.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        filter.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        filter.addAction(Intent.ACTION_PACKAGE_CHANGED);
+        filter.addDataScheme("package");
+        try {
+            registerReceiver(packageWatcher, filter);
+            packageWatcherRegistered = true;
+        } catch (RuntimeException ignored) { }
+    }
+
+    @Override protected void onStop() {
+        if (packageWatcherRegistered) {
+            try { unregisterReceiver(packageWatcher); } catch (RuntimeException ignored) { }
+            packageWatcherRegistered = false;
+        }
+        super.onStop();
+    }
+
+    /** Pressing Home while already on Luma should refresh, not rebuild from scratch. */
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (appsContainer == null) return;
+        populateApps();
+        screenRoot.post(() -> {
+            String savedPackage = prefs.getString(KEY_RETURN_FOCUS_PACKAGE, "");
+            if (savedPackage.isEmpty() || !focusApp(savedPackage)) focusFeaturedOrFirstApp();
+        });
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -199,6 +250,22 @@ public class MainActivity extends Activity {
         scheduleNextSlide();
         slideHandler.removeCallbacks(refreshCheckTask);
         slideHandler.postDelayed(refreshCheckTask, 60_000L);
+    }
+
+    /** Remote number keys 1-9 open the matching dock app. */
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (event.getAction() == android.view.KeyEvent.ACTION_UP && !reorderMode && appsContainer != null) {
+            int code = event.getKeyCode();
+            if (code >= android.view.KeyEvent.KEYCODE_1 && code <= android.view.KeyEvent.KEYCODE_9) {
+                List<String> packages = visibleAppPackages();
+                int index = code - android.view.KeyEvent.KEYCODE_1;
+                if (index < packages.size()) {
+                    launchApp(packages.get(index));
+                    return true;
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override protected void onPause() {
@@ -300,6 +367,29 @@ public class MainActivity extends Activity {
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setOrientation(LinearLayout.HORIZONTAL);
         contentRoot.addView(top, new LinearLayout.LayoutParams(-1, dp(58)));
+        homeBanner = text("Luma is not your Home app — OK to fix", 13, Color.rgb(8, 24, 34), true);
+        homeBanner.setGravity(Gravity.CENTER);
+        homeBanner.setSingleLine(true);
+        homeBanner.setPadding(dp(16), dp(6), dp(16), dp(6));
+        homeBanner.setBackground(round(COLOR_AQUA, dp(10), Color.TRANSPARENT, 0));
+        homeBanner.setFocusable(true);
+        homeBanner.setFocusableInTouchMode(false);
+        homeBanner.setContentDescription("Luma TV is not the default Home app. Press OK to choose Luma as Home.");
+        homeBanner.setOnClickListener(v -> chooseHome());
+        homeBanner.setOnLongClickListener(v -> {
+            prefs.edit().putBoolean(KEY_HOME_BANNER_DISMISSED, true).apply();
+            homeBanner.setVisibility(View.GONE);
+            Toast.makeText(this, "Hide this reminder. Settings still shows Home status.", Toast.LENGTH_SHORT).show();
+            return true;
+        });
+        homeBanner.setOnFocusChangeListener((v, focused) -> {
+            v.animate().scaleX(focused ? 1.04f : 1f).scaleY(focused ? 1.04f : 1f).setDuration(110).start();
+            homeBanner.setBackground(round(focused ? Color.WHITE : COLOR_AQUA, dp(10), Color.TRANSPARENT, 0));
+        });
+        homeBanner.setVisibility(View.GONE);
+        LinearLayout.LayoutParams bannerLp = new LinearLayout.LayoutParams(-2, dp(34));
+        bannerLp.rightMargin = dp(10);
+        top.addView(homeBanner, bannerLp);
         View topSpacer = new View(this);
         top.addView(topSpacer, new LinearLayout.LayoutParams(0, 1, 1));
         Button refresh = topControlButton("↻", () -> refreshRecommendationsIfNeeded(true));
@@ -951,33 +1041,61 @@ public class MainActivity extends Activity {
         return output.toByteArray();
     }
 
-    private void populateApps() {
-        if (appsContainer == null) return;
-        appsContainer.removeAllViews();
+    /** A launchable app, resolved once and then reused while the app is running. */
+    private static final class AppEntry {
+        final String packageName;
+        final String label;
+        final Drawable icon;
+        AppEntry(String packageName, String label, Drawable icon) {
+            this.packageName = packageName;
+            this.label = label;
+            this.icon = icon;
+        }
+    }
+
+    /** Resolves labels and icons once. Re-resolving every resume made the dock noticeably slower. */
+    private List<AppEntry> appEntries() {
+        if (appEntriesCache != null) return appEntriesCache;
         PackageManager pm = getPackageManager();
         List<ResolveInfo> results = new ArrayList<>();
         collect(pm, results, Intent.CATEGORY_LEANBACK_LAUNCHER);
         collect(pm, results, Intent.CATEGORY_LAUNCHER);
-        List<String> order = reorderMode && reorderWorkingOrder != null
-            ? new ArrayList<>(reorderWorkingOrder) : splitList(prefs.getString(KEY_APP_ORDER, ""));
-        Collections.sort(results, (a, b) -> {
-            String ap = a.activityInfo == null ? "" : a.activityInfo.packageName;
-            String bp = b.activityInfo == null ? "" : b.activityInfo.packageName;
-            int ai = order.indexOf(ap), bi = order.indexOf(bp);
-            if (ai < 0) ai = Integer.MAX_VALUE;
-            if (bi < 0) bi = Integer.MAX_VALUE;
-            if (ai != bi) return Integer.compare(ai, bi);
-            return String.valueOf(a.loadLabel(pm)).compareToIgnoreCase(String.valueOf(b.loadLabel(pm)));
-        });
-        Set<String> hidden = new HashSet<>(splitList(prefs.getString(KEY_HIDDEN_APPS, "")));
-        List<ResolveInfo> visible = new ArrayList<>();
+        List<AppEntry> entries = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (ResolveInfo info : results) {
             if (info.activityInfo == null) continue;
-            String pkg = info.activityInfo.packageName;
-            if (pkg.equals(getPackageName()) || hidden.contains(pkg) || seen.contains(pkg) || !info.activityInfo.exported) continue;
-            seen.add(pkg);
-            visible.add(info);
+            String packageName = info.activityInfo.packageName;
+            if (packageName.equals(getPackageName()) || !info.activityInfo.exported || seen.contains(packageName)) continue;
+            seen.add(packageName);
+            String label = String.valueOf(info.loadLabel(pm));
+            Drawable icon;
+            try { icon = pm.getApplicationIcon(packageName); }
+            catch (PackageManager.NameNotFoundException e) { icon = getDrawable(android.R.drawable.sym_def_app_icon); }
+            entries.add(new AppEntry(packageName, label, icon));
+        }
+        Collections.sort(entries, (a, b) -> a.label.compareToIgnoreCase(b.label));
+        appEntriesCache = entries;
+        return entries;
+    }
+
+    private void populateApps() {
+        if (appsContainer == null) return;
+        appsContainer.removeAllViews();
+        List<String> order = reorderMode && reorderWorkingOrder != null
+            ? new ArrayList<>(reorderWorkingOrder) : splitList(prefs.getString(KEY_APP_ORDER, ""));
+        List<AppEntry> sorted = new ArrayList<>(appEntries());
+        Collections.sort(sorted, (a, b) -> {
+            int ai = order.indexOf(a.packageName), bi = order.indexOf(b.packageName);
+            if (ai < 0) ai = Integer.MAX_VALUE;
+            if (bi < 0) bi = Integer.MAX_VALUE;
+            if (ai != bi) return Integer.compare(ai, bi);
+            return a.label.compareToIgnoreCase(b.label);
+        });
+        Set<String> hidden = new HashSet<>(splitList(prefs.getString(KEY_HIDDEN_APPS, "")));
+        List<AppEntry> visible = new ArrayList<>();
+        for (AppEntry entry : sorted) {
+            if (hidden.contains(entry.packageName)) continue;
+            visible.add(entry);
         }
         boolean distributeAcrossRow = visible.size() <= 6;
         int dockWidthPx = Math.max(1, getResources().getDisplayMetrics().widthPixels
@@ -997,9 +1115,9 @@ public class MainActivity extends Activity {
         int iconSide = Math.max(72, Math.min(104, Math.round(iconSize * .62f)));
         setDockHeightDp(Math.max(106, iconSide + (showLabels ? 36 : 12)));
         int appIndex = 0;
-        for (ResolveInfo info : visible) {
-            String packageName = info.activityInfo.packageName;
-            String label = String.valueOf(info.loadLabel(pm));
+        for (AppEntry entry : visible) {
+            String packageName = entry.packageName;
+            String label = entry.label;
             LinearLayout tile = new LinearLayout(this);
             tile.setGravity(Gravity.CENTER);
             tile.setOrientation(LinearLayout.VERTICAL);
@@ -1010,10 +1128,7 @@ public class MainActivity extends Activity {
             iconFrame.setClipToOutline(true);
             ImageView icon = new ImageView(this);
             String customIconUri = prefs.getString(KEY_CUSTOM_ICON_PREFIX + packageName, "");
-            Drawable installedIcon;
-            try { installedIcon = pm.getApplicationIcon(packageName); }
-            catch (PackageManager.NameNotFoundException e) { installedIcon = getDrawable(android.R.drawable.sym_def_app_icon); }
-            icon.setImageDrawable(LauncherIconPack.resolve(this, packageName, label, installedIcon));
+            icon.setImageDrawable(LauncherIconPack.resolve(this, packageName, label, entry.icon));
             if (customIconUri != null && !customIconUri.isEmpty()) {
                 icon.setTag(customIconUri);
                 loadCustomIcon(customIconUri, icon);
@@ -1109,6 +1224,7 @@ public class MainActivity extends Activity {
         int variant = prefs.getInt(KEY_ICON_VARIANT_PREFIX + packageName, 0);
         if ((custom != null && !custom.isEmpty()) || variant > 0) { choices.add("Use original app icon"); actions.add(3); }
         choices.add("Open app settings"); actions.add(4);
+        choices.add("Uninstall app"); actions.add(8);
         new AlertDialog.Builder(this).setTitle(label).setItems(choices.toArray(new String[0]), (dialog, which) -> {
             int action = actions.get(which);
             if (action == 0) launchApp(packageName);
@@ -1124,6 +1240,12 @@ public class MainActivity extends Activity {
             } else if (action == 4) {
                 Intent appSettings = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName));
                 try { startActivity(appSettings); } catch (RuntimeException ignored) { }
+            } else if (action == 8) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + packageName)));
+                } catch (RuntimeException e) {
+                    Toast.makeText(this, "This TV does not allow uninstalling that app.", Toast.LENGTH_LONG).show();
+                }
             }
         }).show();
     }
@@ -1354,16 +1476,31 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean isDefaultHome() {
+        try {
+            ResolveInfo resolved = getPackageManager().resolveActivity(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY);
+            return resolved != null && resolved.activityInfo != null
+                && getPackageName().equals(resolved.activityInfo.packageName);
+        } catch (RuntimeException ignored) { return false; }
+    }
+
     private void updateHomeStatus() {
         String current = "not set as default";
+        boolean isDefault = false;
         try {
             ResolveInfo resolved = getPackageManager().resolveActivity(
                 new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY);
             if (resolved != null && resolved.activityInfo != null) {
-                current = getPackageName().equals(resolved.activityInfo.packageName) ? "is your current Home app" : "current Home: " + resolved.loadLabel(getPackageManager());
+                isDefault = getPackageName().equals(resolved.activityInfo.packageName);
+                current = isDefault ? "is your current Home app" : "current Home: " + resolved.loadLabel(getPackageManager());
             }
         } catch (RuntimeException ignored) { current = "Home status unavailable"; }
         if (homeStatus != null) homeStatus.setText("Luma TV " + current + " · TV policy applies");
+        if (homeBanner != null) {
+            boolean dismissed = prefs != null && prefs.getBoolean(KEY_HOME_BANNER_DISMISSED, false);
+            homeBanner.setVisibility(isDefault || dismissed ? View.GONE : View.VISIBLE);
+        }
     }
 
     private void openSettings() {
