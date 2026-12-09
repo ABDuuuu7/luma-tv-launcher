@@ -144,6 +144,8 @@ public class MainActivity extends Activity {
     private TextView heroEyebrow;
     private TextView heroMeta;
     private TextView heroDescription;
+    private FrameLayout watchProgressTrack;
+    private View watchProgressFill;
     private TextView slideDots;
     private HorizontalScrollView appScroll;
     private LinearLayout appsContainer;
@@ -339,17 +341,26 @@ public class MainActivity extends Activity {
         heroEyebrow = text("GLOBAL PICKS  ·  MOVIES & SERIES", 14, COLOR_AQUA, true);
         heroEyebrow.setLetterSpacing(.14f);
         heroInfo.addView(heroEyebrow);
-        heroTitle = text("Loading recommendations…", 36, Color.WHITE, true);
+        heroTitle = text("Loading recommendations…", 42, Color.WHITE, true);
         heroTitle.setMaxLines(2);
         heroTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(-1, -2);
         titleLp.topMargin = dp(15);
         heroInfo.addView(heroTitle, titleLp);
-        heroMeta = text("Public popularity catalog", 16, Color.rgb(225, 232, 244), false);
+        heroMeta = text("Public popularity catalog", 17, Color.rgb(225, 232, 244), false);
         LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(-1, -2);
-        metaLp.topMargin = dp(10);
+        metaLp.topMargin = dp(12);
         heroInfo.addView(heroMeta, metaLp);
-        heroDescription = text("Online movie and series recommendations. Press OK to search where to watch.", 16, Color.rgb(213, 221, 234), false);
+        watchProgressTrack = new FrameLayout(this);
+        watchProgressTrack.setBackground(round(Color.argb(58, 255, 255, 255), dp(3), Color.TRANSPARENT, 0));
+        watchProgressTrack.setVisibility(View.GONE);
+        watchProgressFill = new View(this);
+        watchProgressFill.setBackground(round(COLOR_AQUA, dp(3), Color.TRANSPARENT, 0));
+        watchProgressTrack.addView(watchProgressFill, new FrameLayout.LayoutParams(0, dp(5), Gravity.START));
+        LinearLayout.LayoutParams progressLp = new LinearLayout.LayoutParams(dp(320), dp(5));
+        progressLp.topMargin = dp(12);
+        heroInfo.addView(watchProgressTrack, progressLp);
+        heroDescription = text("Online movie and series recommendations. Press OK to search where to watch.", 17, Color.rgb(213, 221, 234), false);
         heroDescription.setMaxLines(3);
         heroDescription.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(-1, -2);
@@ -760,6 +771,7 @@ public class MainActivity extends Activity {
             heroImage.setTag("recommendations:none");
             heroTitle.setText("Recommendations for movie night");
             heroMeta.setText("GLOBAL MOVIES & SERIES");
+            setWatchProgress(-1f);
             heroDescription.setText("Connect to the internet to load the public movie and series catalog.");
             heroImage.setImageDrawable(null);
             slideDots.setText("○  ○  ○  ○");
@@ -772,6 +784,7 @@ public class MainActivity extends Activity {
         if (!item.year.isEmpty() && !"null".equals(item.year)) meta += "  ·  " + item.year;
         if (!item.rating.isEmpty() && !"null".equals(item.rating)) meta += "  ·  IMDb " + item.rating;
         heroMeta.setText(meta);
+        setWatchProgress(-1f);
         String description = item.description == null || item.description.trim().isEmpty() || "null".equals(item.description)
             ? "A popular pick from the public movie and series catalog." : item.description.trim();
         heroDescription.setText(description);
@@ -791,6 +804,7 @@ public class MainActivity extends Activity {
             heroTitle.setText(isLoadingContinueWatching ? "Loading Continue Watching…"
                 : watchQueryFailed ? "Continue Watching unavailable" : "Nothing to continue yet");
             heroMeta.setText("ANDROID TV WATCH NEXT");
+            setWatchProgress(-1f);
             boolean needsPermission = "permission".equals(watchQueryError);
             heroDescription.setText(isLoadingContinueWatching
                 ? "Checking the resume items shared by your TV apps."
@@ -807,6 +821,7 @@ public class MainActivity extends Activity {
         heroTitle.setText(item.title);
         String app = item.ownerPackage.isEmpty() ? "STREAMING APP" : appLabel(item.ownerPackage).toUpperCase(Locale.getDefault());
         heroMeta.setText(app + progressLabel(item.positionMs, item.durationMs));
+        setWatchProgress(item.durationMs > 0 ? item.positionMs / (float) item.durationMs : -1f);
         heroDescription.setText("Press OK to resume in " + appLabel(item.ownerPackage) + ".");
         StringBuilder dots = new StringBuilder();
         int count = Math.min(continueWatchingItems.size(), 5);
@@ -814,6 +829,21 @@ public class MainActivity extends Activity {
         slideDots.setText(dots.toString());
         heroImage.setImageDrawable(null);
         loadWatchPoster(item);
+    }
+
+
+    /** Thin aqua bar under the resume card's meta line; pass a negative value to hide it. */
+    private void setWatchProgress(float fraction) {
+        if (watchProgressTrack == null || watchProgressFill == null) return;
+        if (fraction < 0f) {
+            watchProgressTrack.setVisibility(View.GONE);
+            return;
+        }
+        float clamped = Math.max(0.03f, Math.min(1f, fraction));
+        watchProgressTrack.setVisibility(View.VISIBLE);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) watchProgressFill.getLayoutParams();
+        lp.width = Math.max(dp(3), Math.round(dp(320) * clamped));
+        watchProgressFill.setLayoutParams(lp);
     }
 
     private void advanceContent(int delta) {
@@ -1236,7 +1266,7 @@ public class MainActivity extends Activity {
                 return true;
             });
             tile.addView(iconFrame, new LinearLayout.LayoutParams(dp(iconSide), dp(iconSide)));
-            TextView name = text(label.toUpperCase(Locale.getDefault()), 12, COLOR_MUTED, true);
+            TextView name = text(label.toUpperCase(Locale.getDefault()), 13, COLOR_MUTED, true);
             name.setGravity(Gravity.CENTER);
             name.setMaxLines(1);
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
