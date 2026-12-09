@@ -407,21 +407,31 @@ public class SettingsActivity extends Activity {
     }
 
     private void addIconStyle() {
-        row("App icon style", "Glass tile keeps each app's colours on a frosted rounded tile and reads best over a photo wallpaper. White glass reduces the app's own shape to one milky mark, which gives the most uniform look. Mono aqua uses a single soft aqua tone and suits a very dark background.", null);
-        LinearLayout styles = new LinearLayout(this);
-        styles.setOrientation(LinearLayout.HORIZONTAL);
-        String[] names = {"ORIGINAL", "WHITE GLASS", "GLASS TILE", "MONO"};
+        row("App icon style", "Color tile keeps each app's colours on a frosted rounded tile. White tile is the most uniform: one frosted tile for every app with the logo drawn as a white mark at a shared optical size, so wordmarks and square marks finally line up. White glass leaves the mark floating with no tile, and Mono aqua tints that mark soft aqua.", null);
         int current = prefs.getInt(MainActivity.KEY_ICON_STYLE, LauncherIconPack.STYLE_ORIGINAL);
-        for (int i = 0; i < names.length; i++) {
-            final int value = i;
-            Button b = button(names[i], current == i, () -> {
-                LauncherIconPack.applyStyleToAll(this, value, this::recreate);
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
-            lp.rightMargin = dp(8);
-            styles.addView(b, lp);
+        String[] shortNames = {"ORIGINAL", "WHITE GLASS", "COLOR TILE", "WHITE TILE", "MONO AQUA"};
+        int[] order = LauncherIconPack.STYLE_ORDER;
+        for (int start = 0; start < order.length; start += 3) {
+            LinearLayout rowView = new LinearLayout(this);
+            rowView.setOrientation(LinearLayout.HORIZONTAL);
+            int end = Math.min(order.length, start + 3);
+            for (int i = start; i < end; i++) {
+                final int value = order[i];
+                Button b = button(shortNames[i], current == value, () -> LauncherIconPack.applyStyleToAll(this, value, this::recreate));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
+                lp.rightMargin = dp(8);
+                rowView.addView(b, lp);
+            }
+            for (int i = end; i < start + 3; i++) {
+                View filler = new View(this);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
+                lp.rightMargin = dp(8);
+                rowView.addView(filler, lp);
+            }
+            LinearLayout.LayoutParams rowLp = wideButtonParams();
+            rowLp.topMargin = dp(start == 0 ? 6 : 8);
+            list.addView(rowView, rowLp);
         }
-        list.addView(styles, wideButtonParams());
     }
 
     private void addIconShape() {

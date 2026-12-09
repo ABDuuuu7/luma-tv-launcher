@@ -26,8 +26,16 @@ final class LauncherIconPack {
     static final int STYLE_WHITE_GLASS = 1;
     static final int STYLE_GLASS_TILE = 2;
     static final int STYLE_MONO = 3;
+    static final int STYLE_TILE_MONO = 4;
 
-    static final String[] STYLE_NAMES = {"Original icon", "White glass", "Glass tile", "Mono aqua"};
+    /** Index = style value, so stored preferences keep their meaning. */
+    static final String[] STYLE_NAMES = {"Original icon", "White glass", "Glass tile", "Mono aqua", "Glass tile · white mark"};
+    /** Presentation order used by every picker. */
+    static final int[] STYLE_ORDER = {STYLE_ORIGINAL, STYLE_WHITE_GLASS, STYLE_GLASS_TILE, STYLE_TILE_MONO, STYLE_MONO};
+
+    static String styleName(int style) {
+        return style >= 0 && style < STYLE_NAMES.length ? STYLE_NAMES[style] : STYLE_NAMES[STYLE_ORIGINAL];
+    }
     private static final int ICON_PIXELS = 256;
     private static final int TILE_INSET = 40;
     private static final int TILE_RADIUS = 52;
@@ -60,6 +68,7 @@ final class LauncherIconPack {
 
     private static Bitmap render(Drawable installedIcon, int style) {
         if (style == STYLE_GLASS_TILE) return makeGlassTileBitmap(installedIcon);
+        if (style == STYLE_TILE_MONO) return makeTileMonoBitmap(installedIcon);
         Bitmap silhouette = makeSilhouetteBitmap(installedIcon, style == STYLE_MONO ? MONO_COLOR : Color.WHITE);
         return silhouette;
     }
@@ -102,7 +111,7 @@ final class LauncherIconPack {
         }
         if (!visible) { layer.recycle(); return null; }
         layer.setPixels(pixels, 0, ICON_PIXELS, 0, 0, ICON_PIXELS, ICON_PIXELS);
-        return layer;
+        return normalizeSilhouette(layer, Math.round(ICON_PIXELS * 0.86f));
     }
 
     /** Frosted rounded tile with the untouched, full-colour app icon inside. */
@@ -110,14 +119,7 @@ final class LauncherIconPack {
         if (installedIcon == null) return null;
         Bitmap tile = Bitmap.createBitmap(ICON_PIXELS, ICON_PIXELS, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(tile);
-        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        fill.setColor(Color.argb(46, 255, 255, 255));
-        RectF box = new RectF(0, 0, ICON_PIXELS, ICON_PIXELS);
-        canvas.drawRoundRect(box, TILE_RADIUS, TILE_RADIUS, fill);
-        fill.setStyle(Paint.Style.STROKE);
-        fill.setStrokeWidth(2f);
-        fill.setColor(Color.argb(64, 255, 255, 255));
-        canvas.drawRoundRect(new RectF(1, 1, ICON_PIXELS - 1, ICON_PIXELS - 1), TILE_RADIUS, TILE_RADIUS, fill);
+        drawTileBackdrop(canvas);
 
         int inner = ICON_PIXELS - 2 * TILE_INSET;
         Bitmap icon = Bitmap.createBitmap(inner, inner, Bitmap.Config.ARGB_8888);
@@ -136,6 +138,77 @@ final class LauncherIconPack {
         canvas.drawBitmap(icon, TILE_INSET, TILE_INSET, null);
         icon.recycle();
         return tile;
+    }
+
+    /** Trims empty margins and fits the mark into one shared box so every icon reads the same size. */
+    private static Bitmap normalizeSilhouette(Bitmap silhouette, int target) {
+        Rect content = contentBounds(silhouette);
+        if (content.width() <= 0 || content.height() <= 0) return silhouette;
+        float scale = Math.min(target / (float) content.width(), target / (float) content.height());
+        int width = Math.max(1, Math.round(content.width() * scale));
+        int height = Math.max(1, Math.round(content.height() * scale));
+        Bitmap cropped = Bitmap.createBitmap(silhouette, content.left, content.top, content.width(), content.height());
+        Bitmap scaled = Bitmap.createScaledBitmap(cropped, width, height, true);
+        if (cropped != silhouette) cropped.recycle();
+        Bitmap output = Bitmap.createBitmap(ICON_PIXELS, ICON_PIXELS, Bitmap.Config.ARGB_8888);
+        new Canvas(output).drawBitmap(scaled, (ICON_PIXELS - width) / 2f, (ICON_PIXELS - height) / 2f, null);
+        scaled.recycle();
+        silhouette.recycle();
+        return output;
+    }
+
+    /** Frosted rounded tile with a single white mark, all apps optically the same size. */
+    private static Bitmap makeTileMonoBitmap(Drawable installedIcon) {
+        Bitmap mono = makeSilhouetteBitmap(installedIcon, Color.WHITE);
+        if (mono == null) return null;
+        Bitmap tile = Bitmap.createBitmap(ICON_PIXELS, ICON_PIXELS, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(tile);
+        drawTileBackdrop(canvas);
+
+        int inner = ICON_PIXELS - 2 * TILE_INSET;
+        Rect content = contentBounds(mono);
+        if (content.width() <= 0 || content.height() <= 0) { mono.recycle(); return tile; }
+        // one shared optical box: widest wordmarks and square marks end up the same size
+        float scale = Math.min(inner / (float) content.width(), inner / (float) content.height());
+        Bitmap scaled = Bitmap.createScaledBitmap(mono,
+            Math.max(1, Math.round(content.width() * scale)),
+            Math.max(1, Math.round(content.height() * scale)), true);
+        mono.recycle();
+        float left = (ICON_PIXELS - scaled.getWidth()) / 2f;
+        float top = (ICON_PIXELS - scaled.getHeight()) / 2f;
+        canvas.drawBitmap(scaled, left, top, null);
+        scaled.recycle();
+        return tile;
+    }
+
+    private static void drawTileBackdrop(Canvas canvas) {
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fill.setColor(Color.argb(46, 255, 255, 255));
+        canvas.drawRoundRect(new RectF(0, 0, ICON_PIXELS, ICON_PIXELS), TILE_RADIUS, TILE_RADIUS, fill);
+        fill.setStyle(Paint.Style.STROKE);
+        fill.setStrokeWidth(2f);
+        fill.setColor(Color.argb(64, 255, 255, 255));
+        canvas.drawRoundRect(new RectF(1, 1, ICON_PIXELS - 1, ICON_PIXELS - 1), TILE_RADIUS, TILE_RADIUS, fill);
+    }
+
+    /** Bounding box of the visible pixels in a square bitmap. */
+    private static Rect contentBounds(Bitmap bitmap) {
+        int w = bitmap.getWidth(), h = bitmap.getHeight();
+        int[] row = new int[w];
+        int minX = w, minY = h, maxX = -1, maxY = -1;
+        for (int y = 0; y < h; y++) {
+            bitmap.getPixels(row, 0, w, 0, y, w, 1);
+            for (int x = 0; x < w; x++) {
+                if (Color.alpha(row[x]) > 8) {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    maxY = y;
+                }
+            }
+        }
+        if (maxX < 0) return new Rect(0, 0, 0, 0);
+        return new Rect(minX, minY, maxX + 1, maxY + 1);
     }
 
     /** For legacy opaque launcher bitmaps, discard only flat background regions connected to an edge. */
@@ -178,16 +251,16 @@ final class LauncherIconPack {
         SharedPreferences prefs = activity.getSharedPreferences(MainActivity.PREFS, Activity.MODE_PRIVATE);
         int effective = effectiveStyle(prefs, packageName);
         boolean overridden = prefs.contains(MainActivity.KEY_ICON_VARIANT_PREFIX + packageName);
-        String[] items = new String[STYLE_NAMES.length + 1];
+        String[] items = new String[STYLE_ORDER.length + 1];
         items[0] = "Follow global style" + (overridden ? "" : " (current)");
-        for (int i = 0; i < STYLE_NAMES.length; i++) {
-            items[i + 1] = STYLE_NAMES[i] + (effective == i ? " · current" : "");
+        for (int i = 0; i < STYLE_ORDER.length; i++) {
+            items[i + 1] = styleName(STYLE_ORDER[i]) + (effective == STYLE_ORDER[i] ? " · current" : "");
         }
         new AlertDialog.Builder(activity)
             .setTitle("App icon · " + label)
             .setItems(items, (dialog, which) -> {
                 if (which == 0) prefs.edit().remove(MainActivity.KEY_ICON_VARIANT_PREFIX + packageName).apply();
-                else prefs.edit().putInt(MainActivity.KEY_ICON_VARIANT_PREFIX + packageName, which - 1).apply();
+                else prefs.edit().putInt(MainActivity.KEY_ICON_VARIANT_PREFIX + packageName, STYLE_ORDER[which - 1]).apply();
                 prefs.edit().remove(MainActivity.KEY_CUSTOM_ICON_PREFIX + packageName).apply();
                 if (onApplied != null) onApplied.run();
             })
