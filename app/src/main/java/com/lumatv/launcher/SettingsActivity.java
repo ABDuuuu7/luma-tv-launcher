@@ -166,11 +166,10 @@ public class SettingsActivity extends Activity {
         list.addView(focusStyles, wideButtonParams());
         toggle("Emphasize focused app", "Use a gentle scale animation on the selected app.", "focus_emphasis", true);
 
-        section("Icons", "Keep the original app logo, shown as a simple white, glass-like mark without a decorative icon design.");
-        row("White glass app icon", "On Home or All Apps, press and hold an app and choose ‘White glass icon · original logo’. The treatment uses the app's installed icon artwork, turns it white, and keeps the background transparent where the source artwork allows. Choose ‘Use original app icon’ to restore the default.", null);
-        row("Change icon size from an app", "Press and hold any app on Home or All Apps, choose ‘App icon size’, then select Small, Medium, or Large. This shared size applies across both screens. You can also change it here under Home Layout & Apps.", null);
-        row("Your own PNG files", "Home only: press and hold an app and choose ‘Choose transparent PNG icon’ to select your own image. Choosing the white-glass preset or Original clears that app's custom image so it stays consistent across both screens.", null);
-
+        section("Icons", "Choose how installed app logos are drawn on Home and in All Apps. A style chosen here applies to every app; press and hold a single app to override just that one.");
+        addIconStyle();
+        row("Change icon size from an app", "Press and hold any app on Home or All Apps, choose \u2018App icon size\u2019, then select Small, Medium, or Large. This shared size applies across both screens. You can also change it here under Home Layout & Apps.", null);
+        row("Your own PNG files", "Home only: press and hold an app and choose \u2018Choose transparent PNG icon\u2019 to select your own image. That choice clears any glass or mono treatment for the app so the PNG shows as-is, and it still follows the icon shape and size settings.", null);
         section("Clock & Widgets", "Configure the clock visible on the home screen.");
         toggle("Show clock", "Show or hide the clock in the top bar.", MainActivity.KEY_CLOCK, true);
         toggle("Use 24-hour clock", "Display time in 24-hour format.", MainActivity.KEY_CLOCK_24, false);
@@ -405,6 +404,24 @@ public class SettingsActivity extends Activity {
             choices.addView(b, cp);
         }
         list.addView(choices, wideButtonParams());
+    }
+
+    private void addIconStyle() {
+        row("App icon style", "Glass tile keeps each app's colours on a frosted rounded tile and reads best over a photo wallpaper. White glass reduces the app's own shape to one milky mark, which gives the most uniform look. Mono aqua uses a single soft aqua tone and suits a very dark background.", null);
+        LinearLayout styles = new LinearLayout(this);
+        styles.setOrientation(LinearLayout.HORIZONTAL);
+        String[] names = {"ORIGINAL", "WHITE GLASS", "GLASS TILE", "MONO"};
+        int current = prefs.getInt(MainActivity.KEY_ICON_STYLE, LauncherIconPack.STYLE_ORIGINAL);
+        for (int i = 0; i < names.length; i++) {
+            final int value = i;
+            Button b = button(names[i], current == i, () -> {
+                LauncherIconPack.applyStyleToAll(this, value, this::recreate);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
+            lp.rightMargin = dp(8);
+            styles.addView(b, lp);
+        }
+        list.addView(styles, wideButtonParams());
     }
 
     private void addIconShape() {

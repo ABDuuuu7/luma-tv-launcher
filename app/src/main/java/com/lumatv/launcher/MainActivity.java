@@ -97,6 +97,7 @@ public class MainActivity extends Activity {
     static final String KEY_POPULAR_REFRESH_HOURS = "popular_refresh_hours";
     private static final String KEY_HOME_BANNER_DISMISSED = "home_banner_dismissed";
     static final String KEY_ICON_SHAPE = "icon_shape";
+    static final String KEY_ICON_STYLE = "icon_style";
     private static final String KEY_WATCH_PERMISSION_ASKED = "watch_permission_asked";
     private static final String WATCH_PERMISSION = "android.permission.READ_TV_LISTINGS";
     private static final int REQUEST_READ_TV_LISTINGS = 42;
@@ -1284,13 +1285,13 @@ public class MainActivity extends Activity {
         choices.add("Open app"); actions.add(0);
         choices.add("Remove from Home favorites"); actions.add(5);
         choices.add("Reorder app"); actions.add(1);
-        choices.add("White glass icon · original logo"); actions.add(6);
+        choices.add("App icon style · original / glass / mono"); actions.add(6);
         choices.add("App icon size · Small / Medium / Large"); actions.add(7);
         choices.add("App icon shape · Rounded / Circle / Square"); actions.add(9);
         choices.add("Choose transparent PNG icon"); actions.add(2);
         String custom = prefs.getString(KEY_CUSTOM_ICON_PREFIX + packageName, "");
-        int variant = prefs.getInt(KEY_ICON_VARIANT_PREFIX + packageName, 0);
-        if ((custom != null && !custom.isEmpty()) || variant > 0) { choices.add("Use original app icon"); actions.add(3); }
+        boolean overridden = prefs.contains(KEY_ICON_VARIANT_PREFIX + packageName);
+        if ((custom != null && !custom.isEmpty()) || overridden) { choices.add("Reset this app to the global icon style"); actions.add(3); }
         choices.add("Open app settings"); actions.add(4);
         choices.add("Uninstall app"); actions.add(8);
         new AlertDialog.Builder(this).setTitle(label).setItems(choices.toArray(new String[0]), (dialog, which) -> {
@@ -1306,6 +1307,7 @@ public class MainActivity extends Activity {
                 prefs.edit().remove(KEY_CUSTOM_ICON_PREFIX + packageName)
                     .remove(KEY_ICON_VARIANT_PREFIX + packageName).apply();
                 populateApps();
+                Toast.makeText(this, "This app follows the global icon style again.", Toast.LENGTH_SHORT).show();
             } else if (action == 4) {
                 Intent appSettings = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName));
                 try { startActivity(appSettings); } catch (RuntimeException ignored) { }
