@@ -4,6 +4,15 @@
 
 Luma TV is an Android TV launcher with its own app identity (`com.lumatv.launcher`).
 
+## Version 1.3.18
+
+- Home reliability: the home activity is marked `stateNotNeeded` and excluded from recents, so switching between Luma and an app no longer rebuilds the screen, and the system does not keep a stale task around. Activity configuration changes for UI mode, density, screen layout, and navigation no longer recreate the launcher.
+- Pressing Home while Luma is already open now refreshes the dock and returns focus to the app you last had selected instead of starting from the featured area.
+- A reminder appears in the top bar when Luma is not the default Home app. Press OK on it to open Android's Home-role prompt; hold OK on it to hide the reminder permanently. Settings still reports the current Home app.
+- The dock resolves app labels and icons once per process and refreshes only when a package is installed, removed, replaced, or changed. Returning from an app is noticeably faster because icons are no longer re-fetched on every resume.
+- Remote number keys 1-9 launch the corresponding app in the dock, in dock order.
+- The app long-press menu gained Uninstall, which hands the package to Android's own uninstall confirmation. Firmware may still refuse for protected system apps.
+
 ## Version 1.3.17 preview
 
 - Android TV / Leanback launcher entry and an Android Home candidate entry.
