@@ -81,6 +81,7 @@ public class MainActivity extends Activity {
     static final String KEY_APP_ORDER = "app_order";
     static final String KEY_CLOCK_24 = "clock_24";
     static final String KEY_POPULAR_CACHE = "popular_cache";
+    static final String KEY_FEATURED_CACHE = "featured_cache";
     static final String KEY_POPULAR_REFRESH = "popular_refresh";
     static final String KEY_CATALOG_STATUS = "catalog_status";
     static final String KEY_CATALOG_STATUS_TIME = "catalog_status_time";
@@ -99,12 +100,15 @@ public class MainActivity extends Activity {
     static final String KEY_ICON_SHAPE = "icon_shape";
     static final String KEY_ICON_STYLE = "icon_style";
     private static final String KEY_WATCH_PERMISSION_ASKED = "watch_permission_asked";
+    private static final String KEY_SHUFFLE_MODE_MIGRATED = "shuffle_3_mode_migrated";
     private static final String WATCH_PERMISSION = "android.permission.READ_TV_LISTINGS";
     private static final int REQUEST_READ_TV_LISTINGS = 42;
     private static final String KEY_RETURN_FOCUS_PACKAGE = "return_focus_package";
     static final int MODE_RECOMMENDATIONS = 0;
     static final int MODE_CONTINUE_WATCHING = 1;
     static final int MODE_SCHEDULE = 2;
+    static final int MODE_SHUFFLE_ALL = 3;
+    private static final int MODE_TRENDING = 4;
     private static final int PICK_CUSTOM_ICON = 910;
 
     private static final int COLOR_BG = Color.rgb(10, 15, 29);
@@ -118,7 +122,8 @@ public class MainActivity extends Activity {
     private final Runnable slideTask = new Runnable() {
         @Override public void run() {
             if (!resumed || destroyed || prefs == null || !prefs.getBoolean(KEY_HERO, true)) return;
-            advanceContent(1);
+            if (selectedContentMode() == MODE_SHUFFLE_ALL) advanceShuffledContentMode();
+            else advanceContent(1);
             scheduleNextSlide();
         }
     };
@@ -127,7 +132,7 @@ public class MainActivity extends Activity {
             if (!resumed || destroyed || prefs == null) return;
             updateScheduledContentMode();
             refreshRecommendationsIfNeeded(false);
-            if (activeContentMode() == MODE_CONTINUE_WATCHING
+            if ((activeContentMode() == MODE_CONTINUE_WATCHING || selectedContentMode() == MODE_SHUFFLE_ALL)
                 && System.currentTimeMillis() - lastContinueQuery > 5L * 60L * 1000L) loadContinueWatching();
             slideHandler.postDelayed(this, 60_000L);
         }
@@ -156,8 +161,15 @@ public class MainActivity extends Activity {
     private TextClock clock;
     private Button settingsButton;
     private List<MediaItem> recommendationItems = new ArrayList<>();
+    private List<MediaItem> trendingItems = new ArrayList<>();
     private List<WatchItem> continueWatchingItems = new ArrayList<>();
     private int currentSlideIndex;
+    private int recommendationSlideIndex;
+    private int continueWatchingSlideIndex;
+    private int trendingSlideIndex;
+    private final List<Integer> shuffledModeOrder = new ArrayList<>();
+    private int shuffledModeCursor;
+    private int shuffledMode = MODE_RECOMMENDATIONS;
     private int mediaFilter;
     private boolean isLoadingRecommendations;
     private boolean destroyed;
@@ -170,6 +182,7 @@ public class MainActivity extends Activity {
     private String watchQueryError = "";
     private long lastContinueQuery;
     private int lastShownContentMode = -1;
+    private int lastSelectedContentMode = -1;
     private int wallpaperLoadGeneration;
     private List<AppEntry> appEntriesCache;
     private boolean packageWatcherRegistered;
@@ -225,6 +238,9 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (!prefs.getBoolean(KEY_SHUFFLE_MODE_MIGRATED, false)) {
+            prefs.edit().putInt(KEY_CONTENT_MODE, MODE_SHUFFLE_ALL).putBoolean(KEY_SHUFFLE_MODE_MIGRATED, true).apply();
+        }
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         buildScreen();
@@ -360,7 +376,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams progressLp = new LinearLayout.LayoutParams(dp(320), dp(5));
         progressLp.topMargin = dp(12);
         heroInfo.addView(watchProgressTrack, progressLp);
-        heroDescription = text("Online movie and series recommendations. Press OK to search where to watch.", 17, Color.rgb(213, 221, 234), false);
+        heroDescription = text("Online movie and series recommendations. Press OK to search where to watch.", 14, Color.rgb(213, 221, 234), false);
         heroDescription.setMaxLines(3);
         heroDescription.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(-1, -2);
@@ -483,13 +499,15 @@ public class MainActivity extends Activity {
     }
 
     private void loadCachedRecommendations() {
-        String saved = prefs.getString(KEY_POPULAR_CACHE, "");
-        if (saved == null || saved.isEmpty()) return;
+        String featuredSaved = prefs.getString(KEY_FEATURED_CACHE, "");
+        String popularSaved = prefs.getString(KEY_POPULAR_CACHE, "");
+        if ((featuredSaved == null || featuredSaved.isEmpty()) && (popularSaved == null || popularSaved.isEmpty())) return;
         try {
-            JSONArray array = new JSONArray(saved);
-            List<MediaItem> items = parseItems(array);
-            if (!items.isEmpty()) {
-                showRecommendations(items);
+            if (featuredSaved != null && !featuredSaved.isEmpty()) recommendationItems = parseItems(new JSONArray(featuredSaved));
+            else if (popularSaved != null && !popularSaved.isEmpty()) recommendationItems = parseItems(new JSONArray(popularSaved));
+            if (popularSaved != null && !popularSaved.isEmpty()) trendingItems = parseItems(new JSONArray(popularSaved));
+            if (!recommendationItems.isEmpty() || !trendingItems.isEmpty()) {
+                showCurrentSlide();
                 long last = prefs.getLong(KEY_POPULAR_REFRESH, 0L);
                 setRecommendationStatus("Cached · " + ageLabel(last));
             }
@@ -498,7 +516,9 @@ public class MainActivity extends Activity {
 
     private void refreshRecommendationsIfNeeded(boolean force) {
         long last = prefs.getLong(KEY_POPULAR_REFRESH, 0L);
-        if (!force && System.currentTimeMillis() - last < recommendationRefreshIntervalMs()) return;
+        boolean missingCatalogCache = prefs.getString(KEY_FEATURED_CACHE, "").isEmpty()
+            || prefs.getString(KEY_POPULAR_CACHE, "").isEmpty();
+        if (!force && !missingCatalogCache && System.currentTimeMillis() - last < recommendationRefreshIntervalMs()) return;
         if (isLoadingRecommendations) return;
         if (!isOnline()) {
             if (recommendationStatus != null) setRecommendationStatus("Offline · showing saved titles");
@@ -512,13 +532,16 @@ public class MainActivity extends Activity {
         io.execute(() -> {
             try {
                 JSONArray combined = new JSONArray();
-                List<MediaItem> items = new ArrayList<>();
+                JSONArray featuredCombined = new JSONArray();
+                List<MediaItem> popularItems = new ArrayList<>();
+                List<MediaItem> featuredItems = new ArrayList<>();
                 int successfulFeeds = 0;
                 int failedFeeds = 0;
                 String[] types = {"movie", "series"};
                 int[] offsets = {0, 20, 40, 60};
-                for (int offset : offsets) for (String type : types) {
-                    String feed = type + "/top/skip=" + offset + ".json";
+                String[] catalogs = {"imdbRating", "top"};
+                for (String catalog : catalogs) for (int offset : offsets) for (String type : types) {
+                    String feed = type + "/" + catalog + "/skip=" + offset + ".json";
                     JSONObject response;
                     try {
                         response = getJson(SOURCE + feed);
@@ -539,25 +562,29 @@ public class MainActivity extends Activity {
                         double rank = pop == null ? m.optDouble("popularity", 0) : pop.optDouble("moviedb", m.optDouble("popularity", 0));
                         MediaItem item = new MediaItem(m.optString("name"), m.optString("type"), m.optString("year"),
                             m.optString("description"), m.optString("imdbRating"), m.optString("imdb_id"), poster, rank);
-                        items.add(item);
+                        ("top".equals(catalog) ? popularItems : featuredItems).add(item);
                     }
                 }
-                List<MediaItem> unique = new ArrayList<>();
-                Set<String> seen = new HashSet<>();
-                for (MediaItem item : items) {
-                    String key = item.id.isEmpty() ? item.type + item.title : item.id;
-                    if (seen.add(key)) unique.add(item);
-                    if (unique.size() >= 160) break;
-                }
-                for (MediaItem item : unique) combined.put(item.toJson());
-                if (successfulFeeds == 0 || unique.isEmpty()) throw new IllegalStateException("The catalog returned no titles");
-                prefs.edit().putString(KEY_POPULAR_CACHE, combined.toString()).putLong(KEY_POPULAR_REFRESH, System.currentTimeMillis()).apply();
-                String refreshMessage = failedFeeds > 0 ? "Partially refreshed · " + unique.size() + " titles · some pages unavailable"
-                    : "Online catalog · " + unique.size() + " titles · refreshed just now";
+                List<MediaItem> uniquePopular = uniqueMediaItems(popularItems);
+                List<MediaItem> uniqueFeatured = uniqueMediaItems(featuredItems);
+                for (MediaItem item : uniquePopular) combined.put(item.toJson());
+                for (MediaItem item : uniqueFeatured) featuredCombined.put(item.toJson());
+                if (successfulFeeds == 0 || (uniquePopular.isEmpty() && uniqueFeatured.isEmpty())) throw new IllegalStateException("The catalog returned no titles");
+                int total = uniquePopular.size() + uniqueFeatured.size();
+                prefs.edit().putString(KEY_POPULAR_CACHE, combined.toString()).putString(KEY_FEATURED_CACHE, featuredCombined.toString())
+                    .putLong(KEY_POPULAR_REFRESH, System.currentTimeMillis()).apply();
+                String refreshMessage = failedFeeds > 0 ? "Partially refreshed · " + total + " titles · some pages unavailable"
+                    : "Online catalog · " + total + " titles · refreshed just now";
                 runOnUiThread(() -> {
                     isLoadingRecommendations = false;
                     if (!destroyed) {
-                        showRecommendations(unique);
+                        recommendationItems = uniqueFeatured;
+                        trendingItems = uniquePopular;
+                        recommendationSlideIndex = 0;
+                        trendingSlideIndex = 0;
+                        currentSlideIndex = savedSlideIndex(activeContentMode());
+                        showCurrentSlide();
+                        scheduleNextSlide();
                         setRecommendationStatus(refreshMessage);
                     }
                 });
@@ -573,15 +600,33 @@ public class MainActivity extends Activity {
         });
     }
 
+    private List<MediaItem> uniqueMediaItems(List<MediaItem> source) {
+        List<MediaItem> unique = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (MediaItem item : source) {
+            String key = item.id.isEmpty() ? item.type + item.title : item.id;
+            if (seen.add(key)) unique.add(item);
+            if (unique.size() >= 160) break;
+        }
+        return unique;
+    }
+
     private long recommendationRefreshIntervalMs() {
         int hours = prefs == null ? 2 : prefs.getInt(KEY_POPULAR_REFRESH_HOURS, 2);
         if (hours != 1 && hours != 6) hours = 2;
         return hours * 60L * 60L * 1000L;
     }
 
+    private int selectedContentMode() {
+        int selected = prefs == null ? MODE_SHUFFLE_ALL : prefs.getInt(KEY_CONTENT_MODE, MODE_SHUFFLE_ALL);
+        return selected == MODE_CONTINUE_WATCHING || selected == MODE_SCHEDULE || selected == MODE_SHUFFLE_ALL
+            ? selected : MODE_RECOMMENDATIONS;
+    }
+
     private int activeContentMode() {
-        int selected = prefs == null ? MODE_RECOMMENDATIONS : prefs.getInt(KEY_CONTENT_MODE, MODE_RECOMMENDATIONS);
-        if (selected != MODE_SCHEDULE) return selected == MODE_CONTINUE_WATCHING ? MODE_CONTINUE_WATCHING : MODE_RECOMMENDATIONS;
+        int selected = selectedContentMode();
+        if (selected == MODE_SHUFFLE_ALL) return shuffledMode;
+        if (selected != MODE_SCHEDULE) return selected;
         Calendar now = Calendar.getInstance();
         int minute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
         int recStart = prefs.getInt(KEY_RECOMMENDATION_START_MINUTE, 8 * 60);
@@ -594,13 +639,61 @@ public class MainActivity extends Activity {
     }
 
     private void updateScheduledContentMode() {
+        int selected = selectedContentMode();
+        boolean selectionChanged = selected != lastSelectedContentMode;
+        if (selectionChanged) {
+            lastSelectedContentMode = selected;
+            if (selected == MODE_SHUFFLE_ALL) startShuffledModeCycle(shuffledMode);
+        }
         int active = activeContentMode();
-        if (active == lastShownContentMode) return;
+        if (!selectionChanged && active == lastShownContentMode) return;
         lastShownContentMode = active;
-        currentSlideIndex = 0;
+        currentSlideIndex = selected == MODE_SHUFFLE_ALL ? savedSlideIndex(active) : 0;
         if (active == MODE_CONTINUE_WATCHING) loadContinueWatching();
         showCurrentSlide();
         scheduleNextSlide();
+    }
+
+    private void startShuffledModeCycle(int previousMode) {
+        shuffledModeOrder.clear();
+        shuffledModeOrder.add(MODE_RECOMMENDATIONS);
+        shuffledModeOrder.add(MODE_CONTINUE_WATCHING);
+        shuffledModeOrder.add(MODE_TRENDING);
+        Collections.shuffle(shuffledModeOrder);
+        if (shuffledModeOrder.size() > 1 && shuffledModeOrder.get(0) == previousMode)
+            Collections.swap(shuffledModeOrder, 0, 1);
+        shuffledModeCursor = 0;
+        shuffledMode = shuffledModeOrder.get(0);
+    }
+
+    private void advanceShuffledContentMode() {
+        rememberNextSlideForMode(activeContentMode());
+        if (shuffledModeOrder.isEmpty()) startShuffledModeCycle(shuffledMode);
+        shuffledModeCursor++;
+        if (shuffledModeCursor >= shuffledModeOrder.size()) startShuffledModeCycle(shuffledMode);
+        else shuffledMode = shuffledModeOrder.get(shuffledModeCursor);
+        lastShownContentMode = shuffledMode;
+        currentSlideIndex = savedSlideIndex(shuffledMode);
+        if (shuffledMode == MODE_CONTINUE_WATCHING) loadContinueWatching();
+        showCurrentSlide();
+    }
+
+    private int savedSlideIndex(int mode) {
+        if (mode == MODE_CONTINUE_WATCHING) return continueWatchingSlideIndex;
+        if (mode == MODE_TRENDING) return trendingSlideIndex;
+        return recommendationSlideIndex;
+    }
+
+    private void rememberSlideIndex(int mode, int index) {
+        if (mode == MODE_CONTINUE_WATCHING) continueWatchingSlideIndex = index;
+        else if (mode == MODE_TRENDING) trendingSlideIndex = index;
+        else recommendationSlideIndex = index;
+    }
+
+    private void rememberNextSlideForMode(int mode) {
+        int count = mode == MODE_CONTINUE_WATCHING ? continueWatchingItems.size()
+            : mode == MODE_TRENDING ? visibleTrending().size() : visibleRecommendations().size();
+        if (count > 0) rememberSlideIndex(mode, Math.floorMod(currentSlideIndex + 1, count));
     }
 
     private boolean hasWatchNextPermission() {
@@ -748,9 +841,17 @@ public class MainActivity extends Activity {
     }
 
     private List<MediaItem> visibleRecommendations() {
+        return visibleMedia(recommendationItems);
+    }
+
+    private List<MediaItem> visibleTrending() {
+        return visibleMedia(trendingItems);
+    }
+
+    private List<MediaItem> visibleMedia(List<MediaItem> source) {
         List<MediaItem> result = new ArrayList<>();
         int filter = prefs == null ? 0 : prefs.getInt(KEY_MEDIA_FILTER, 0);
-        for (MediaItem item : recommendationItems) {
+        for (MediaItem item : source) {
             boolean series = "series".equalsIgnoreCase(item.type);
             if (filter == 1 && series) continue;
             if (filter == 2 && !series) continue;
@@ -761,18 +862,21 @@ public class MainActivity extends Activity {
 
     private void showCurrentSlide() {
         if (heroTitle == null || heroPanel == null) return;
-        if (activeContentMode() == MODE_CONTINUE_WATCHING) {
+        int mode = activeContentMode();
+        if (mode == MODE_CONTINUE_WATCHING) {
             showCurrentContinueItem();
             return;
         }
-        if (heroEyebrow != null) heroEyebrow.setText("GLOBAL PICKS  ·  MOVIES & SERIES");
-        List<MediaItem> items = visibleRecommendations();
+        boolean trending = mode == MODE_TRENDING;
+        if (heroEyebrow != null) heroEyebrow.setText(trending ? "TRENDING  ·  MOVIES & SERIES" : "GLOBAL PICKS  ·  MOVIES & SERIES");
+        List<MediaItem> items = trending ? visibleTrending() : visibleRecommendations();
         if (items.isEmpty()) {
-            heroImage.setTag("recommendations:none");
-            heroTitle.setText("Recommendations for movie night");
-            heroMeta.setText("GLOBAL MOVIES & SERIES");
+            heroImage.setTag(trending ? "trending:none" : "recommendations:none");
+            heroTitle.setText(trending ? "Trending titles" : "Recommendations for movie night");
+            heroMeta.setText(trending ? "POPULAR MOVIES & SERIES" : "GLOBAL MOVIES & SERIES");
             setWatchProgress(-1f);
-            heroDescription.setText("Connect to the internet to load the public movie and series catalog.");
+            heroDescription.setText(trending ? "Connect to the internet to load popular movie and series titles."
+                : "Connect to the internet to load featured movie and series recommendations.");
             heroImage.setImageDrawable(null);
             slideDots.setText("○  ○  ○  ○");
             return;
@@ -786,7 +890,7 @@ public class MainActivity extends Activity {
         heroMeta.setText(meta);
         setWatchProgress(-1f);
         String description = item.description == null || item.description.trim().isEmpty() || "null".equals(item.description)
-            ? "A popular pick from the public movie and series catalog." : item.description.trim();
+            ? (trending ? "A popular title from the public movie and series catalog." : "A featured movie or series selected for you.") : item.description.trim();
         heroDescription.setText(description);
         int count = Math.min(items.size(), 5);
         StringBuilder dots = new StringBuilder();
@@ -847,23 +951,27 @@ public class MainActivity extends Activity {
     }
 
     private void advanceContent(int delta) {
-        if (activeContentMode() == MODE_CONTINUE_WATCHING) {
+        int mode = activeContentMode();
+        if (mode == MODE_CONTINUE_WATCHING) {
             if (continueWatchingItems.size() < 2) return;
             currentSlideIndex = Math.floorMod(currentSlideIndex + delta, continueWatchingItems.size());
         } else {
-            List<MediaItem> items = visibleRecommendations();
+            List<MediaItem> items = mode == MODE_TRENDING ? visibleTrending() : visibleRecommendations();
             if (items.size() < 2) return;
             currentSlideIndex = Math.floorMod(currentSlideIndex + delta, items.size());
         }
+        rememberSlideIndex(mode, currentSlideIndex);
         showCurrentSlide();
     }
 
     private void scheduleNextSlide() {
         slideHandler.removeCallbacks(slideTask);
-        int count = activeContentMode() == MODE_CONTINUE_WATCHING
-            ? continueWatchingItems.size() : visibleRecommendations().size();
-        if (resumed && prefs != null && prefs.getBoolean(KEY_HERO, true) && count > 1) {
-            int seconds = prefs.getInt(KEY_SLIDE_INTERVAL_SECONDS, 10);
+        int mode = activeContentMode();
+        int count = mode == MODE_CONTINUE_WATCHING ? continueWatchingItems.size()
+            : mode == MODE_TRENDING ? visibleTrending().size() : visibleRecommendations().size();
+        boolean shuffleAll = selectedContentMode() == MODE_SHUFFLE_ALL;
+        if (resumed && prefs != null && prefs.getBoolean(KEY_HERO, true) && (shuffleAll || count > 1)) {
+            int seconds = shuffleAll ? 10 : prefs.getInt(KEY_SLIDE_INTERVAL_SECONDS, 10);
             if (seconds != 15) seconds = 10;
             slideHandler.postDelayed(slideTask, seconds * 1000L);
         }
@@ -897,7 +1005,7 @@ public class MainActivity extends Activity {
             }
             return;
         }
-        List<MediaItem> items = visibleRecommendations();
+        List<MediaItem> items = activeContentMode() == MODE_TRENDING ? visibleTrending() : visibleRecommendations();
         if (items.isEmpty()) return;
         MediaItem item = items.get(Math.floorMod(currentSlideIndex, items.size()));
         Uri search = Uri.parse("https://www.justwatch.com/search?q=" + Uri.encode(item.title));

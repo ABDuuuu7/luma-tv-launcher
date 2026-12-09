@@ -133,13 +133,14 @@ public class SettingsActivity extends Activity {
         addIconShape();
         addAppManager();
 
-        section("Full-screen Recommendations", "A cinematic movie or series backdrop rotates edge-to-edge behind the top controls and transparent app icons. The catalog is popularity ordered, not a verified live trend chart.");
-        row("Featured content mode", "Show only Recommendations or only Continue Watching. Schedule switches between both modes at the selected local times.", null);
+        section("Full-screen Recommendations", "A cinematic movie or series backdrop rotates edge-to-edge behind the top controls and transparent app icons. Featured and Popular catalogs are public feeds, not verified real-time trend charts.");
+        row("Featured content mode", "Choose Recommendations or Continue Watching, use the daily schedule, or shuffle Recommendations, Continue Watching, and Trending in random order every 10 seconds.", null);
         LinearLayout contentModes = new LinearLayout(this);
         contentModes.setOrientation(LinearLayout.HORIZONTAL);
-        addChoice(contentModes, "RECOMMEND", MainActivity.MODE_RECOMMENDATIONS, MainActivity.KEY_CONTENT_MODE, MainActivity.MODE_RECOMMENDATIONS);
-        addChoice(contentModes, "CONTINUE", MainActivity.MODE_CONTINUE_WATCHING, MainActivity.KEY_CONTENT_MODE, MainActivity.MODE_RECOMMENDATIONS);
-        addChoice(contentModes, "SCHEDULE", MainActivity.MODE_SCHEDULE, MainActivity.KEY_CONTENT_MODE, MainActivity.MODE_RECOMMENDATIONS);
+        addChoice(contentModes, "RECOMMEND", MainActivity.MODE_RECOMMENDATIONS, MainActivity.KEY_CONTENT_MODE, MainActivity.MODE_SHUFFLE_ALL);
+        addChoice(contentModes, "CONTINUE", MainActivity.MODE_CONTINUE_WATCHING, MainActivity.KEY_CONTENT_MODE, MainActivity.MODE_SHUFFLE_ALL);
+        addChoice(contentModes, "SCHEDULE", MainActivity.MODE_SCHEDULE, MainActivity.KEY_CONTENT_MODE, MainActivity.MODE_SHUFFLE_ALL);
+        addChoice(contentModes, "SHUFFLE 3", MainActivity.MODE_SHUFFLE_ALL, MainActivity.KEY_CONTENT_MODE, MainActivity.MODE_SHUFFLE_ALL);
         list.addView(contentModes, wideButtonParams());
         addWatchPermission();
         addContentScheduleTimes();
@@ -150,7 +151,7 @@ public class SettingsActivity extends Activity {
         addMediaFilter();
         Button refreshRecommendations = button("REFRESH RECOMMENDATIONS", false, this::requestCatalogRefresh);
         list.addView(refreshRecommendations, wideButtonParams());
-        row("Online catalog", "Cinemeta public movie and series popularity catalogs via Stremio. Refresh timing is selectable above; the source is not a verified real-time global trending chart. Continue Watching reads Android TV Watch Next items published by installed streaming apps; providers that do not publish resume data will not appear.", null);
+        row("Online catalog", "Recommendations use Cinemeta Featured catalogs; Trending uses Cinemeta Popular catalogs. These public catalogs are not verified real-time global trend charts. Continue Watching reads Android TV Watch Next items published by installed streaming apps; providers that do not publish resume data will not appear.", null);
         row("Catalog cache status", catalogCacheStatus(), null);
 
         section("Wallpapers", "Use a photo stored on this TV. The image is saved locally as a persistent document reference.");
@@ -537,7 +538,7 @@ public class SettingsActivity extends Activity {
     }
 
     private void addSlideInterval() {
-        row("Slide interval", "Choose how long each recommendation stays on screen.", null);
+        row("Slide interval", "Choose how long a single-mode title stays on screen. Shuffle 3 always switches sources every 10 seconds.", null);
         LinearLayout choices = new LinearLayout(this);
         choices.setOrientation(LinearLayout.HORIZONTAL);
         addChoice(choices, "10 SECONDS", 10, MainActivity.KEY_SLIDE_INTERVAL_SECONDS, 10);
