@@ -433,10 +433,13 @@ public class SettingsActivity extends Activity {
         list.addView(shapes, wideButtonParams());
     }
 
+    private boolean watchPermissionGranted() {
+        try { return checkSelfPermission("android.permission.READ_TV_LISTINGS") == PackageManager.PERMISSION_GRANTED; }
+        catch (RuntimeException e) { return false; }
+    }
+
     private void addWatchPermission() {
-        boolean granted = false;
-        try { granted = checkSelfPermission("android.permission.READ_TV_LISTINGS") == PackageManager.PERMISSION_GRANTED; }
-        catch (RuntimeException ignored) { }
+        final boolean granted = watchPermissionGranted();
         row("Continue Watching permission", granted
             ? "Granted. Luma can read resume items from TV apps that publish them to Android TV Watch Next. Apps that never publish resume data still cannot appear."
             : "Android blocks all resume data until Luma holds the TV listings permission, which is why Continue Watching can sit empty. Allow it here once; the prompt is a normal Android permission dialog.", null);
