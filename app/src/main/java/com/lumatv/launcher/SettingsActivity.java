@@ -42,6 +42,7 @@ public class SettingsActivity extends Activity {
     private static final int PICK_WALLPAPER = 301;
     private static final int EXPORT_BACKUP = 302;
     private static final int IMPORT_BACKUP = 303;
+    private static final String GOOGLE_TV_LAUNCHER_PACKAGE = "com.google.android.apps.tv.launcherx";
     private static final int COLOR_BG = Color.rgb(10, 15, 29);
     private static final int COLOR_PANEL = Color.rgb(20, 30, 49);
     private static final int COLOR_TEXT = Color.rgb(241, 245, 252);
@@ -89,7 +90,7 @@ public class SettingsActivity extends Activity {
         list.setPadding(0, dp(12), 0, dp(18));
         scroll.addView(list);
 
-        section("Setup checker", "See which Home app Android selected, whether Luma’s optional shortcut service is enabled, and the last recommendation refresh result.");
+        section("Default launcher & setup", "Choose Luma as Android Home if this TV permits it. Android and Xiaomi TV firmware control whether a third-party launcher can stay selected.");
         homeState = text("Checking current Home app…", 15, COLOR_MUTED, false);
         accessibilityState = text("Checking Luma accessibility service…", 15, COLOR_MUTED, false);
         recommendationState = text("Checking recommendation status…", 15, COLOR_MUTED, false);
@@ -109,6 +110,9 @@ public class SettingsActivity extends Activity {
         homeActions.addView(setHome, actionHalf);
         homeActions.addView(openHome, new LinearLayout.LayoutParams(0, dp(52), 1));
         list.addView(homeActions, wideButtonParams());
+        Button googleTvInfo = button("GOOGLE TV LAUNCHER APP INFO", false, this::openGoogleTvLauncherInfo);
+        list.addView(googleTvInfo, wideButtonParams());
+        row("If Google TV keeps opening", "Open Google TV App Info and inspect Open by default / Clear defaults if your TV offers those controls, then choose Luma in Home Settings. Luma cannot silently disable or override a system launcher; some TV firmware blocks third-party defaults.", null);
 
         LinearLayout accessibilityActions = new LinearLayout(this);
         accessibilityActions.setOrientation(LinearLayout.HORIZONTAL);
@@ -228,6 +232,15 @@ public class SettingsActivity extends Activity {
         catch (RuntimeException e) { Toast.makeText(this, "Home settings are unavailable on this TV.", Toast.LENGTH_LONG).show(); }
     }
 
+    private void openGoogleTvLauncherInfo() {
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + GOOGLE_TV_LAUNCHER_PACKAGE)));
+        } catch (RuntimeException e) {
+            Toast.makeText(this, "Google TV launcher app info is unavailable on this TV.", Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void requestCatalogRefresh() {
         prefs.edit().putBoolean(MainActivity.KEY_REFRESH_REQUEST, true)
             .putString(MainActivity.KEY_CATALOG_STATUS, "Refresh queued")
@@ -261,6 +274,7 @@ public class SettingsActivity extends Activity {
             .setTitle("Home selection was not applied")
             .setMessage("This TV did not grant Luma the Home role. Open the TV’s Home app settings and select Luma if it is listed. Some TV firmware only allows its built-in launcher.")
             .setPositiveButton("OPEN HOME SETTINGS", (d, w) -> openHomeSettings())
+            .setNeutralButton("GOOGLE TV APP INFO", (d, w) -> openGoogleTvLauncherInfo())
             .setNegativeButton("CLOSE", null)
             .show();
     }
