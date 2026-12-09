@@ -1,0 +1,18 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.lumatv.launcher'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.lumatv.launcher'
+        minSdk 24
+        targetSdk 33
+        versionCode 23
+        versionName '1.3.17'
+        testInstrumentationRunner 'android.test.InstrumentationTestRunner'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

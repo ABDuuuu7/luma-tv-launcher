@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_launcher_shortcut">Luma TV home shortcut</string>
+    <string name="accessibility_service_description">Opens Luma TV when you activate the system accessibility shortcut. This service does not read screen content or perform actions in other apps.</string>
+</resources>

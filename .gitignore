@@ -1,0 +1,23 @@
+# Local Gradle state and build output
+.gradle/
+**/build/
+local.properties
+
+# IDE files
+.idea/
+*.iml
+
+# Local signing material and credentials
+*.jks
+*.keystore
+*.p12
+keystore.properties
+
+# Generated / installable outputs (CI publishes these as artifacts)
+*.apk
+*.aab
+*.ap_
+
+# OS noise
+.DS_Store
+Thumbs.db
