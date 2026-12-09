@@ -376,8 +376,8 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams progressLp = new LinearLayout.LayoutParams(dp(320), dp(5));
         progressLp.topMargin = dp(12);
         heroInfo.addView(watchProgressTrack, progressLp);
-        heroDescription = text("Online movie and series recommendations. Press OK to search where to watch.", 14, Color.rgb(213, 221, 234), false);
-        heroDescription.setMaxLines(3);
+        heroDescription = text("Online movie and series recommendations. Press OK to search where to watch.", 10, Color.rgb(213, 221, 234), false);
+        heroDescription.setMaxLines(2);
         heroDescription.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(-1, -2);
         descLp.topMargin = dp(10);

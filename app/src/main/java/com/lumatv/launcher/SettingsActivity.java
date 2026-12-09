@@ -34,12 +34,8 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /** TV remote-first, persistent launcher settings. */
 public class SettingsActivity extends Activity {
@@ -56,7 +52,6 @@ public class SettingsActivity extends Activity {
     private TextView homeState;
     private TextView accessibilityState;
     private TextView recommendationState;
-    private final List<AppItem> apps = new ArrayList<>();
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -127,11 +122,10 @@ public class SettingsActivity extends Activity {
         Button retryCatalog = button("RETRY RECOMMENDATIONS", false, this::requestCatalogRefresh);
         list.addView(retryCatalog, wideButtonParams());
 
-        section("Home Layout & Apps", "Choose which apps appear, arrange their order, and tune tile size.");
+        section("Home Layout & Apps", "Choose app labels, icon shape, and tile size. Manage favorites and reorder apps directly from Home or All Apps.");
         toggle("Show app names", "Display each installed app label beneath its tile.", MainActivity.KEY_LABELS, true);
         addTileSize();
         addIconShape();
-        addAppManager();
 
         section("Full-screen Recommendations", "A cinematic movie or series backdrop rotates edge-to-edge behind the top controls and transparent app icons. Featured and Popular catalogs are public feeds, not verified real-time trend charts.");
         row("Featured content mode", "Choose Recommendations or Continue Watching, use the daily schedule, or shuffle Recommendations, Continue Watching, and Trending in random order every 10 seconds.", null);
@@ -610,122 +604,6 @@ public class SettingsActivity extends Activity {
         list.addView(bar, wideButtonParams());
     }
 
-    private void addAppManager() {
-        loadApps();
-        row("App visibility and order", "Hide apps you do not use. Move up/down to change the home-row order.", null);
-        for (int i = 0; i < apps.size(); i++) {
-            AppItem item = apps.get(i);
-            LinearLayout line = new LinearLayout(this);
-            line.setGravity(Gravity.CENTER_VERTICAL);
-            line.setOrientation(LinearLayout.HORIZONTAL);
-            line.setPadding(dp(12), dp(4), dp(10), dp(4));
-            line.setBackground(round(COLOR_PANEL, Color.argb(70, 180, 205, 225)));
-            TextView appName = text(item.label, 16, COLOR_TEXT, true);
-            appName.setMaxLines(1);
-            line.addView(appName, new LinearLayout.LayoutParams(0, -2, 1));
-            Button up = button("▲", false, () -> moveApp(item.packageName, -1));
-            Button down = button("▼", false, () -> moveApp(item.packageName, 1));
-            up.setTag("move-up:" + item.packageName);
-            down.setTag("move-down:" + item.packageName);
-            line.addView(up, new LinearLayout.LayoutParams(dp(54), dp(42)));
-            line.addView(down, new LinearLayout.LayoutParams(dp(54), dp(42)));
-            boolean hidden = hiddenPackages().contains(item.packageName);
-            Button visibility = button(hidden ? "HIDDEN" : "SHOWN", !hidden, () -> {
-                Set<String> set = hiddenPackages();
-                if (set.contains(item.packageName)) set.remove(item.packageName); else set.add(item.packageName);
-                prefs.edit().putString(MainActivity.KEY_HIDDEN_APPS, join(set)).apply();
-                visibilityRefresh();
-            });
-            visibility.setTag("visibility:" + item.packageName);
-            line.addView(visibility, new LinearLayout.LayoutParams(dp(110), dp(42)));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(58));
-            lp.bottomMargin = dp(6);
-            list.addView(line, lp);
-        }
-        if (apps.isEmpty()) row("No launchable apps found", "Install apps from TV Settings to populate this list.", null);
-    }
-
-    private void visibilityRefresh() {
-        for (AppItem app : apps) {
-            View v = list.findViewWithTag("visibility:" + app.packageName);
-            if (v instanceof Button) {
-                boolean hidden = hiddenPackages().contains(app.packageName);
-                Button button = (Button) v;
-                button.setText(hidden ? "HIDDEN" : "SHOWN");
-                button.setActivated(!hidden);
-                button.setTextColor(hidden ? COLOR_MUTED : COLOR_AQUA);
-                button.setBackground(round(hidden ? Color.rgb(48, 57, 73) : Color.rgb(41, 91, 91), hidden ? Color.argb(75, 180, 205, 225) : COLOR_AQUA));
-            }
-        }
-    }
-
-    private void loadApps() {
-        apps.clear();
-        PackageManager pm = getPackageManager();
-        Intent leanback = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
-        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        List<ResolveInfo> found = new ArrayList<>();
-        found.addAll(pm.queryIntentActivities(leanback, 0));
-        found.addAll(pm.queryIntentActivities(launcher, 0));
-        Collections.sort(found, new Comparator<ResolveInfo>() {
-            @Override public int compare(ResolveInfo a, ResolveInfo b) { return String.valueOf(a.loadLabel(pm)).compareToIgnoreCase(String.valueOf(b.loadLabel(pm))); }
-        });
-        Set<String> seen = new HashSet<>();
-        for (ResolveInfo r : found) {
-            if (r.activityInfo == null) continue;
-            String pkg = r.activityInfo.packageName;
-            if (pkg.equals(getPackageName()) || seen.contains(pkg) || !r.activityInfo.exported) continue;
-            seen.add(pkg);
-            apps.add(new AppItem(pkg, String.valueOf(r.loadLabel(pm))));
-        }
-        List<String> order = split(prefs.getString(MainActivity.KEY_APP_ORDER, ""));
-        Collections.sort(apps, (a, b) -> {
-            int ai = order.indexOf(a.packageName), bi = order.indexOf(b.packageName);
-            if (ai < 0) ai = Integer.MAX_VALUE;
-            if (bi < 0) bi = Integer.MAX_VALUE;
-            if (ai != bi) return Integer.compare(ai, bi);
-            return a.label.compareToIgnoreCase(b.label);
-        });
-    }
-
-    private void moveApp(String packageName, int direction) {
-        loadApps();
-        int index = -1;
-        for (int i = 0; i < apps.size(); i++) if (apps.get(i).packageName.equals(packageName)) index = i;
-        int target = index + direction;
-        if (index < 0 || target < 0 || target >= apps.size()) return;
-        Collections.swap(apps, index, target);
-        List<String> order = new ArrayList<>();
-        for (AppItem app : apps) order.add(app.packageName);
-        prefs.edit().putString(MainActivity.KEY_APP_ORDER, join(order)).apply();
-        Toast.makeText(this, "App order saved. Back out to see the updated home row.", Toast.LENGTH_SHORT).show();
-        rebuildPreservingScroll("move-" + (direction < 0 ? "up:" : "down:") + packageName);
-    }
-
-    private void rebuildPreservingScroll(String focusTag) {
-        ScrollView oldScroll = (ScrollView) list.getParent();
-        int y = oldScroll.getScrollY();
-        build();
-        ScrollView newScroll = (ScrollView) list.getParent();
-        newScroll.post(() -> {
-            newScroll.scrollTo(0, y);
-            View focus = list.findViewWithTag(focusTag);
-            if (focus != null) focus.requestFocus();
-        });
-    }
-
-    private Set<String> hiddenPackages() { return new HashSet<>(split(prefs.getString(MainActivity.KEY_HIDDEN_APPS, ""))); }
-    private List<String> split(String s) {
-        List<String> out = new ArrayList<>();
-        if (s != null) for (String value : s.split("\\n")) if (!value.trim().isEmpty() && !out.contains(value)) out.add(value);
-        return out;
-    }
-    private String join(Iterable<String> values) {
-        StringBuilder b = new StringBuilder();
-        for (String value : values) { if (b.length() > 0) b.append('\n'); b.append(value); }
-        return b.toString();
-    }
-
     private void row(String title, String description, View action) {
         LinearLayout item = new LinearLayout(this);
         item.setOrientation(LinearLayout.VERTICAL);
@@ -899,8 +777,4 @@ public class SettingsActivity extends Activity {
     }
     private int dp(int value) { return (int) (value * getResources().getDisplayMetrics().density + .5f); }
 
-    private static final class AppItem {
-        final String packageName; final String label;
-        AppItem(String packageName, String label) { this.packageName = packageName; this.label = label; }
-    }
 }
