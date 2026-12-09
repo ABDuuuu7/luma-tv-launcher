@@ -4,6 +4,13 @@
 
 Luma TV is an Android TV launcher with its own app identity (`com.lumatv.launcher`).
 
+## Version 1.3.20
+
+- App icon style is now a real setting instead of a single white-glass toggle: Original, White glass, Glass tile, and Mono aqua. Glass tile puts each app's full-colour icon on a frosted rounded tile, which suits photo wallpapers; white glass gives the most uniform look; mono aqua is a single soft tone for very dark backgrounds.
+- A style picked in Settings > Icons applies to every app at once and clears per-app choices. Press and hold one app to override only that app, or to put it back on the global style.
+- Glass tile rendering masks the app icon's corners into the tile and keeps a hairline border so tiles read as separate objects on a busy wallpaper.
+- Bump to versionCode 26 / 1.3.20.
+
 ## Version 1.3.19
 
 - Continue Watching now explains itself instead of silently staying empty. Reading Android TV Watch Next requires the `READ_TV_LISTINGS` runtime permission, which Luma previously never declared, so every query was denied. Luma declares it, asks once when Continue Watching becomes active, and shows a permission state with an OK action on the home screen. Settings gained a permission row with Allow and Luma app info buttons.
