@@ -1,4 +1,31 @@
+import java.util.Base64
+import java.util.Properties
+
 plugins { id 'com.android.application' }
+
+// Signing material is never committed to the repository. The keystore is supplied
+// either by CI through the LUMA_KEYSTORE_BASE64 secret or locally through an
+// untracked keystore.properties file. Both paths end up in the same signing config,
+// so every Luma TV build shares one certificate and can update an existing install.
+def signingProps = new Properties()
+def signingPropsFile = rootProject.file('keystore.properties')
+if (signingPropsFile.exists()) {
+    signingPropsFile.withInputStream { signingProps.load(it) }
+}
+
+def lumaKeystoreBase64 = System.getenv('LUMA_KEYSTORE_BASE64') ?: signingProps.getProperty('keystoreBase64')
+def lumaKeystoreFile = null
+if (lumaKeystoreBase64) {
+    lumaKeystoreFile = new File(rootProject.buildDir, 'signing/luma-debug.keystore')
+    lumaKeystoreFile.parentFile.mkdirs()
+    lumaKeystoreFile.bytes = Base64.getDecoder().decode(lumaKeystoreBase64.replaceAll('\\s', ''))
+} else if (signingProps.getProperty('storeFile')) {
+    lumaKeystoreFile = rootProject.file(signingProps.getProperty('storeFile'))
+}
+
+if (lumaKeystoreFile != null && !lumaKeystoreFile.exists()) {
+    throw new GradleException("Signing keystore not found at ${lumaKeystoreFile}")
+}
 
 android {
     namespace 'com.lumatv.launcher'
@@ -14,5 +41,23 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        if (lumaKeystoreFile != null) {
+            luma {
+                storeFile lumaKeystoreFile
+                storeType 'PKCS12'
+                storePassword signingProps.getProperty('storePassword', 'android')
+                keyAlias signingProps.getProperty('keyAlias', 'androiddebugkey')
+                keyPassword signingProps.getProperty('keyPassword', 'android')
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            if (lumaKeystoreFile != null) {
+                signingConfig signingConfigs.luma
+            }
+        }
     }
 }
