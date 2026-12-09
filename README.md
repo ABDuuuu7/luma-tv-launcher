@@ -4,6 +4,14 @@
 
 Luma TV is an Android TV launcher with its own app identity (`com.lumatv.launcher`).
 
+## Version 1.3.19
+
+- Continue Watching now explains itself instead of silently staying empty. Reading Android TV Watch Next requires the `READ_TV_LISTINGS` runtime permission, which Luma previously never declared, so every query was denied. Luma declares it, asks once when Continue Watching becomes active, and shows a permission state with an OK action on the home screen. Settings gained a permission row with Allow and Luma app info buttons.
+- Continue Watching still depends on streaming apps publishing resume entries. Apps that never publish Watch Next data cannot appear no matter what permission is granted, and the empty state says so.
+- App icons are requested from each app's resources at roughly dock pixel size rather than the default density, which keeps TV tiles sharp instead of soft.
+- New icon shape option: rounded square, circle, or square, applied to every dock icon on Home and in All Apps and compatible with the white glass treatment and custom PNG icons. Available from the app long-press menu and Settings > Icons.
+- New launcher identity: a cleaner glass "L" mark replaces the old ring-and-cross icon, with a proper adaptive icon (background plus foreground), a round icon variant, and a redrawn 320x180 TV banner with the Luma wordmark.
+
 ## Version 1.3.18
 
 - Home reliability: the home activity is marked `stateNotNeeded` and excluded from recents, so switching between Luma and an app no longer rebuilds the screen, and the system does not keep a stale task around. Activity configuration changes for UI mode, density, screen layout, and navigation no longer recreate the launcher.

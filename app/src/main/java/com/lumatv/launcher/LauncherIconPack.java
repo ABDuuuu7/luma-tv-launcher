@@ -130,6 +130,21 @@ final class LauncherIconPack {
             .show();
     }
 
+    static void showShapePicker(Activity activity, Runnable onApplied) {
+        SharedPreferences prefs = activity.getSharedPreferences(MainActivity.PREFS, Activity.MODE_PRIVATE);
+        String[] names = {"Rounded square", "Circle", "Square"};
+        int selected = Math.max(0, Math.min(2, prefs.getInt(MainActivity.KEY_ICON_SHAPE, 0)));
+        new AlertDialog.Builder(activity)
+            .setTitle("App icon shape · Home and All Apps")
+            .setSingleChoiceItems(names, selected, (dialog, which) -> {
+                prefs.edit().putInt(MainActivity.KEY_ICON_SHAPE, which).apply();
+                dialog.dismiss();
+                if (onApplied != null) onApplied.run();
+            })
+            .setNegativeButton("CANCEL", null)
+            .show();
+    }
+
     static void showSizePicker(Activity activity, Runnable onApplied) {
         SharedPreferences prefs = activity.getSharedPreferences(MainActivity.PREFS, Activity.MODE_PRIVATE);
         int current = prefs.getInt(MainActivity.KEY_ICON_SIZE, 126);
