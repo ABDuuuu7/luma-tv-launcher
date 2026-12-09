@@ -62,6 +62,28 @@ export ANDROID_HOME=/path/to/Android/Sdk
 
 The `Android CI and APK` workflow runs on pushes to `main`, pull requests targeting `main`, and manual dispatch. It sets up Java 17 and Android SDK 35, runs `testDebugUnitTest`, `lintDebug`, and `assembleDebug`, then uploads `app-debug.apk` as the `luma-tv-debug-apk` artifact for 30 days. Pushing a version tag such as `v1.3.18` also creates a GitHub Release with that validated APK attached.
 
-These CI outputs are debug-signed for testing and installation. They are not production/release-key builds; Android treats a different signing key as a different update identity. Keep the private release key backed up separately and never commit it or its passwords to this repository. No release-signing secrets are required for the debug workflow.
+These CI outputs are debug-signed for testing and installation. They are not production/release-key builds.
+
+### Stable debug signing
+
+CI builds used to be signed with the runner's throwaway debug key, so each run produced a different certificate and Android rejected the new APK as an update to an already-installed copy. Builds now sign with one fixed keystore, which is never committed:
+
+- The keystore is stored base64-encoded in the `LUMA_KEYSTORE_BASE64` repository secret and decoded at build time.
+- `app/build.gradle` uses it only when it is available; without it the build still works but signs with the default debug key.
+- The certificate is `CN=Android Debug`, alias `androiddebugkey`, PKCS12, valid until 2056. SHA-256: `AA:7C:E1:CA:0F:B2:90:6E:76:1C:4E:46:C8:72:84:E7:BC:C3:CB:ED:41:01:1F:66:43:EB:11:62:1C:75:D8:BB`.
+- Every build fails if the produced APK is not signed with that fingerprint.
+- The standard debug password (`android`) applies. This is a debug key: anyone holding the file can sign a build Android will accept as an update, so treat it as build identity, not as a security boundary. A real release key is still needed before publishing outside sideloading.
+
+For local builds, create an untracked `keystore.properties`:
+
+```properties
+storeFile=/absolute/path/to/luma-debug.keystore
+storeType=PKCS12
+storePassword=android
+keyAlias=androiddebugkey
+keyPassword=android
+```
+
+or set `keystoreBase64` to the base64 file contents instead of `storeFile`. Rotating the key permanently breaks update installs for existing users; they would have to uninstall once.
 
 The CI checks do not replace testing on the target television. The debug unit-test task currently has no project test sources, and a successful build alone cannot confirm remote navigation or launcher behavior on a specific TV.

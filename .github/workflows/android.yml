@@ -17,6 +17,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      # Fixed Luma TV debug keystore, base64 encoded. Keeps every CI build on the
+      # same signing certificate so new APKs install over an existing install.
+      LUMA_KEYSTORE_BASE64: ${{ secrets.LUMA_KEYSTORE_BASE64 }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -38,6 +42,20 @@ jobs:
 
       - name: Run tests, lint, and assemble APK
         run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+
+      - name: Verify APK signing certificate
+        run: |
+          BUILD_TOOLS="${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/35.0.0"
+          APKSIGNER="$(find "$BUILD_TOOLS" -maxdepth 1 -type f -name apksigner -print -quit)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee certs.txt
+          if [ -n "$LUMA_KEYSTORE_BASE64" ]; then
+            grep -qi "aa7ce1ca0fb2906e761c4e46c87284e7bcc3cbed41011f6643eb11621c75d8bb" certs.txt \
+              || { echo "APK is not signed with the Luma TV keystore"; exit 1; }
+            echo "APK signed with the expected Luma TV debug certificate."
+          else
+            echo "::warning::LUMA_KEYSTORE_BASE64 is not available, so this APK uses the runner's throwaway debug key."
+          fi
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
